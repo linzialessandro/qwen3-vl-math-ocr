@@ -19,12 +19,12 @@ Upload it to a new runtime, then run ``python colab/ckpt_pack.py unpack`` there:
 
     python scripts/colab_transfer.py upload --src ckpt_local/ckpt.tar --remote-dir content/ckpt_in
 
-Files move in chunks (default 8 MiB) with a few parallel connections, each
-chunk retried; the whole file is verified with sha256. Downloads resume from
-a partial file. A checkpoint is ~0.2-0.3 GB (LoRA adapter plus Adam state), so a
-transfer is tens of chunks. Moving it through ``execute_code`` as base64
-would put ~1.4x its size into the model's context (millions of tokens), which is
-why this uses HTTP.
+Files move in chunks (default 8 MiB) with parallel connections, each chunk
+retried; the whole file is verified with sha256. Downloads resume from a
+partial file. A pilot checkpoint is ~1.27 GB (LoRA adapter plus optimizer
+state), so a transfer is ~160 chunks (upload defaults to 8 workers). Moving it
+through ``execute_code`` as base64 would put ~1.4x its size into the model's
+context (millions of tokens), which is why this uses HTTP.
 """
 import argparse
 import base64
@@ -40,6 +40,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 HDR = "X-Colab-Runtime-Proxy-Token"
 _CKPT_RE = re.compile(r"^checkpoint-(\d+)$")
+_STEP_META_RE = re.compile(r"^ckpt-step-(\d+)\.json$")
 
 
 class _NotFoundError(Exception):
@@ -95,6 +96,7 @@ def download(remote_dir, out_dir, chunk=8 << 20, workers=4):
     base = f"{url}/files/{remote_dir.strip('/')}"
     _, body, _ = _req(f"{base}/ckpt.json", tok)
     meta = json.loads(body)
+    tar_name = meta.get("tar") or "ckpt.tar"
     os.makedirs(out_dir, exist_ok=True)
     dest = os.path.join(out_dir, "ckpt.tar")
     size = meta["bytes"]
@@ -108,7 +110,7 @@ def download(remote_dir, out_dir, chunk=8 << 20, workers=4):
 
     def get(span):
         lo, hi = span
-        _, data, _ = _req(f"{base}/ckpt.tar", tok, headers={"Range": f"bytes={lo}-{hi}"})
+        _, data, _ = _req(f"{base}/{tar_name}", tok, headers={"Range": f"bytes={lo}-{hi}"})
         if len(data) != hi - lo + 1:
             raise RuntimeError(f"short chunk {lo}-{hi}: {len(data)} bytes")
         with open(dest, "r+b") as f:
@@ -140,7 +142,7 @@ def _put_file(url, tok, path, raw):
     _req(f"{url}/api/contents/{path}", tok, "PUT", body, {"Content-Type": "application/json"})
 
 
-def upload(src, remote_dir, chunk=8 << 20, workers=4):
+def upload(src, remote_dir, chunk=8 << 20, workers=8):
     url, tok = conn()
     remote_dir = remote_dir.strip("/")
     size = os.path.getsize(src)
@@ -279,15 +281,58 @@ def _remote_status(url, tok, ckpt_dir, retries=3, sleep_fn=time.sleep):
         return {}
 
 
-def _remote_pack_meta(url, tok, remote_dir, retries=3, sleep_fn=time.sleep):
+def _list_remote_pack_files(url, tok, remote_dir, retries=3, sleep_fn=time.sleep):
     clean = remote_dir.strip("/")
     try:
         _, body, _ = _req_soft(
-            f"{url}/files/{clean}/ckpt.json", tok, retries=retries, sleep_fn=sleep_fn,
+            f"{url}/api/contents/{clean}", tok, retries=retries, sleep_fn=sleep_fn,
         )
-        return json.loads(body)
-    except (_NotFoundError, json.JSONDecodeError):
-        return None
+    except _NotFoundError:
+        return set()
+    try:
+        listing = json.loads(body)
+    except json.JSONDecodeError:
+        return set()
+    return {
+        entry["name"]
+        for entry in (listing.get("content") or [])
+        if entry.get("type") == "file" and entry.get("name")
+    }
+
+
+def _remote_pack_meta(url, tok, remote_dir, step=None, retries=3, sleep_fn=time.sleep):
+    """Discover the newest completed step-named pack (ckpt-step-<N>.json + .tar)."""
+    clean = remote_dir.strip("/")
+    files = _list_remote_pack_files(url, tok, clean, retries=retries, sleep_fn=sleep_fn)
+    cands = []
+    for name in files:
+        m = _STEP_META_RE.match(name)
+        if m:
+            n = int(m.group(1))
+            if step is None or n >= step:
+                cands.append((n, name))
+    cands.sort(reverse=True)
+    for n, json_name in cands:
+        try:
+            _, body, _ = _req_soft(
+                f"{url}/files/{clean}/{json_name}", tok, retries=retries, sleep_fn=sleep_fn,
+            )
+            meta = json.loads(body)
+        except (_NotFoundError, json.JSONDecodeError):
+            continue
+        if not isinstance(meta, dict) or meta.get("step") != n:
+            continue
+        tar_name = meta.get("tar") or f"ckpt-step-{n}.tar"
+        if not isinstance(tar_name, str) or tar_name.endswith(".part") or tar_name not in files:
+            continue
+        if not (isinstance(meta.get("bytes"), int) and meta["bytes"] >= 0):
+            continue
+        if not (isinstance(meta.get("sha256"), str) and len(meta["sha256"]) == 64):
+            continue
+        meta = dict(meta)
+        meta["tar"] = tar_name
+        return meta
+    return None
 
 
 def _request_remote_pack(url, tok, remote_dir, name, step, pack_timeout, pack_poll,
@@ -298,7 +343,7 @@ def _request_remote_pack(url, tok, remote_dir, name, step, pack_timeout, pack_po
     _put_file_soft(url, tok, f"{clean}/pack_request.json", req, retries=retries, sleep_fn=sleep_fn)
     deadline = time.monotonic() + max(0.0, pack_timeout)
     while True:
-        meta = _remote_pack_meta(url, tok, clean, retries=retries, sleep_fn=sleep_fn)
+        meta = _remote_pack_meta(url, tok, clean, step=step, retries=retries, sleep_fn=sleep_fn)
         if meta is not None and meta.get("step", -1) >= step:
             return meta
         if time.monotonic() >= deadline:
@@ -311,6 +356,7 @@ def _download_verified_atomic(url, tok, remote_dir, dest_tar, status_path, meta,
     out_dir = os.path.dirname(os.path.abspath(dest_tar))
     os.makedirs(out_dir, exist_ok=True)
     base = f"{url}/files/{remote_dir.strip('/')}"
+    tar_name = meta.get("tar") or "ckpt.tar"
     size = meta["bytes"]
     tmp_tar = f"{dest_tar}.tmp.{os.getpid()}.{time.monotonic_ns()}"
     try:
@@ -321,7 +367,7 @@ def _download_verified_atomic(url, tok, remote_dir, dest_tar, status_path, meta,
         def get(span):
             lo, hi = span
             _, data, _ = _req_soft(
-                f"{base}/ckpt.tar", tok,
+                f"{base}/{tar_name}", tok,
                 headers={"Range": f"bytes={lo}-{hi}"},
                 retries=retries, sleep_fn=sleep_fn,
             )
@@ -479,7 +525,9 @@ def main():
                    help="seconds between pack status checks")
     for s in (d, u, w):
         s.add_argument("--chunk-mb", type=float, default=8)
-        s.add_argument("--workers", type=int, default=4)
+    d.add_argument("--workers", type=int, default=4)
+    u.add_argument("--workers", type=int, default=8)
+    w.add_argument("--workers", type=int, default=4)
     a = ap.parse_args()
     chunk = int(a.chunk_mb * (1 << 20))
     if a.cmd == "download":

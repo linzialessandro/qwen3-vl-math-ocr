@@ -6,7 +6,10 @@ uploaded one so ``train.py`` resumes from it. Uses only the standard library.
     python colab/ckpt_pack.py unpack [--inbox /content/ckpt_in] [--ckpt /content/ckpt]
     python colab/ckpt_pack.py watch  [--ckpt /content/ckpt] [--out /content/ckpt_pack] [--poll 5]
 
-pack   -> <out>/ckpt.tar and <out>/ckpt.json {name, bytes, sha256, step}.
+pack   -> <out>/ckpt-step-<step>.tar and <out>/ckpt-step-<step>.json
+          {name, step, tar, bytes, sha256}, plus <out>/ckpt.json as an atomic
+          pointer to the latest completed pack. Older step-named tars are left
+          untouched so in-flight downloads never race with a newer pack.
           The tar holds the newest checkpoint-N/ (adapter, optimizer, scheduler,
           scaler, RNG, trainer_state) and, if present, adapter/ and
           train_metrics.json. Older checkpoints are not included.
@@ -38,12 +41,43 @@ def newest_checkpoint(d):
     return max(cks, key=lambda p: int(p.rsplit("-", 1)[-1])) if cks else None
 
 
+def _write_json_atomic(path, data):
+    tmp = path + ".part"
+    with open(tmp, "w") as f:
+        json.dump(data, f)
+    os.replace(tmp, path)
+
+
+def _step_pack_complete(out, step):
+    tar_name = f"ckpt-step-{step}.tar"
+    tar_path = os.path.join(out, tar_name)
+    meta_path = os.path.join(out, f"ckpt-step-{step}.json")
+    if not (os.path.isfile(tar_path) and os.path.isfile(meta_path)):
+        return False
+    try:
+        with open(meta_path) as f:
+            meta = json.load(f)
+        return (
+            isinstance(meta, dict)
+            and meta.get("step") == step
+            and meta.get("tar") == tar_name
+            and meta.get("bytes") == os.path.getsize(tar_path)
+            and isinstance(meta.get("sha256"), str)
+            and len(meta["sha256"]) == 64
+        )
+    except (OSError, json.JSONDecodeError):
+        return False
+
+
 def pack(ckpt, out):
     ck = newest_checkpoint(ckpt)
     if not ck:
         raise SystemExit(f"no complete checkpoint in {ckpt}")
+    with open(os.path.join(ck, "trainer_state.json")) as f:
+        step = json.load(f)["global_step"]
     os.makedirs(out, exist_ok=True)
-    tar = os.path.join(out, "ckpt.tar")
+    tar_name = f"ckpt-step-{step}.tar"
+    tar = os.path.join(out, tar_name)
     with tarfile.open(tar + ".part", "w") as t:
         t.add(ck, arcname=os.path.basename(ck))
         for extra in ("adapter", "train_metrics.json"):
@@ -51,36 +85,28 @@ def pack(ckpt, out):
             if os.path.exists(p):
                 t.add(p, arcname=extra)
     os.replace(tar + ".part", tar)
-    step = json.load(open(os.path.join(ck, "trainer_state.json")))["global_step"]
-    meta = {"name": os.path.basename(ck), "step": step, "bytes": os.path.getsize(tar),
-            "sha256": sha256_file(tar)}
-    meta_path = os.path.join(out, "ckpt.json")
-    meta_tmp = meta_path + ".part"
-    with open(meta_tmp, "w") as f:
-        json.dump(meta, f)
-    os.replace(meta_tmp, meta_path)
+    meta = {
+        "name": os.path.basename(ck),
+        "step": step,
+        "tar": tar_name,
+        "bytes": os.path.getsize(tar),
+        "sha256": sha256_file(tar),
+    }
+    _write_json_atomic(os.path.join(out, f"ckpt-step-{step}.json"), meta)
+    _write_json_atomic(os.path.join(out, "ckpt.json"), meta)
     print("PACKED", json.dumps(meta), flush=True)
     return meta
 
 
 def pack_if_needed(ckpt, out):
-    """Pack the newest complete checkpoint if it is newer than <out>/ckpt.json."""
+    """Pack the newest complete checkpoint unless ckpt-step-<step>.tar + json already exist."""
     ck = newest_checkpoint(ckpt)
     req_path = os.path.join(out, "pack_request.json")
     if not ck:
         return None
     with open(os.path.join(ck, "trainer_state.json")) as f:
         step = json.load(f)["global_step"]
-    meta_path = os.path.join(out, "ckpt.json")
-    tar_path = os.path.join(out, "ckpt.tar")
-    packed_step = None
-    if os.path.isfile(meta_path) and os.path.isfile(tar_path):
-        try:
-            with open(meta_path) as f:
-                packed_step = json.load(f).get("step")
-        except (OSError, json.JSONDecodeError):
-            packed_step = None
-    if packed_step is not None and packed_step >= step:
+    if _step_pack_complete(out, step):
         if os.path.exists(req_path):
             try:
                 os.remove(req_path)

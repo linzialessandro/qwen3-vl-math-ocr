@@ -445,3 +445,46 @@ def test_colab_usage_helper_stubbed_and_redacts_secrets(tmp_path):
     for secret in ("secret.user@example.com", "credentials.json", "ya29.SUPER_SECRET_TOKEN", "999888777"):
         assert secret not in r_ok.stdout
         assert secret not in r_ok.stderr
+
+
+def test_set_image_processor_max_pixels():
+    class ReadOnlyWithSize:
+        def __init__(self):
+            self.size = {"shortest_edge": 3136, "longest_edge": 100000}
+
+        @property
+        def max_pixels(self):
+            return self.size["longest_edge"]
+
+    ro = ReadOnlyWithSize()
+    train_mod.set_image_processor_max_pixels(ro, 448 * 448)
+    assert ro.size == {"shortest_edge": 3136, "longest_edge": 448 * 448}
+    assert ro.max_pixels == 448 * 448
+
+    class Writable:
+        def __init__(self):
+            self.max_pixels = 100000
+            self.size = {"shortest_edge": 3136, "longest_edge": 100000}
+
+    wr = Writable()
+    train_mod.set_image_processor_max_pixels(wr, 384 * 384)
+    assert wr.max_pixels == 384 * 384
+    assert wr.size == {"shortest_edge": 3136, "longest_edge": 100000}
+
+    class ReadOnlyNoSize:
+        @property
+        def max_pixels(self):
+            return 100000
+
+    class ReadOnlyOtherSize:
+        def __init__(self):
+            self.size = {"shortest_edge": 3136}
+
+        @property
+        def max_pixels(self):
+            return 100000
+
+    train_mod.set_image_processor_max_pixels(ReadOnlyNoSize(), 448 * 448)
+    ro_other = ReadOnlyOtherSize()
+    train_mod.set_image_processor_max_pixels(ro_other, 448 * 448)
+    assert ro_other.size == {"shortest_edge": 3136}

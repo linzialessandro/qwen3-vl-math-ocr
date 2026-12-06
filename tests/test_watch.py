@@ -127,7 +127,7 @@ def test_watch_sha_mismatch_keeps_previous_good_tar(tmp_path, monkeypatch):
         # Create step 400 and pack it, then corrupt the runtime-side sha256
         _make_ckpt(str(remote), 400, complete=True)
         ckpt_pack.pack(str(remote / "ckpt"), str(remote / "ckpt_pack"))
-        meta_path = remote / "ckpt_pack" / "ckpt.json"
+        meta_path = remote / "ckpt_pack" / "ckpt-step-400.json"
         meta = json.loads(meta_path.read_text())
         meta["sha256"] = "0" * 64
         meta_path.write_text(json.dumps(meta))
@@ -260,7 +260,7 @@ def test_connection_info_never_appears_in_output_or_status(tmp_path, monkeypatch
             # Trigger a checksum mismatch on step 250
             _make_ckpt(str(remote), 250, complete=True)
             ckpt_pack.pack(str(remote / "ckpt"), str(remote / "ckpt_pack"))
-            mp = remote / "ckpt_pack" / "ckpt.json"
+            mp = remote / "ckpt_pack" / "ckpt-step-250.json"
             m = json.loads(mp.read_text())
             m["sha256"] = "f" * 64
             mp.write_text(json.dumps(m))
@@ -353,4 +353,100 @@ def test_ckpt_pack_watch_packs_and_stops_when_done(tmp_path):
     ckpt_pack.watch(str(ckpt_dir), str(pack_dir), poll=0.01, sleep_fn=fake_sleep)
     meta = json.loads((pack_dir / "ckpt.json").read_text())
     assert meta["step"] == 200
-    assert (pack_dir / "ckpt.tar").is_file()
+    assert meta["tar"] == "ckpt-step-200.tar"
+    assert (pack_dir / "ckpt-step-100.tar").is_file()
+    assert (pack_dir / "ckpt-step-100.json").is_file()
+    assert (pack_dir / "ckpt-step-200.tar").is_file()
+    assert (pack_dir / "ckpt-step-200.json").is_file()
+    assert not (pack_dir / "ckpt.tar").exists()
+
+
+def test_session1_race_step40_download_unaffected_by_step80_pack(tmp_path, monkeypatch):
+    """Regression test: packing step 80 mid-download of step 40 must not corrupt step 40."""
+    remote = tmp_path / "runtime"
+    remote.mkdir()
+    _make_ckpt(str(remote), 40, complete=True, size=60_000)
+    meta40 = ckpt_pack.pack(str(remote / "ckpt"), str(remote / "ckpt_pack"))
+    assert meta40["tar"] == "ckpt-step-40.tar"
+    tar40_path = remote / "ckpt_pack" / "ckpt-step-40.tar"
+    tar40_bytes_before = tar40_path.read_bytes()
+    tar40_sha_before = meta40["sha256"]
+
+    srv, url = make_server(str(remote), "tok-race")
+    monkeypatch.setenv("COLAB_RUNTIME_URL", url)
+    monkeypatch.setenv("COLAB_PROXY_TOKEN", "tok-race")
+
+    # Prepare step 80 on disk and pack it after the first chunk of step 40 is fetched
+    _make_ckpt(str(remote), 80, complete=True, size=60_000)
+    packed_80 = [False]
+    real_req_soft = ct._req_soft
+
+    def racing_req_soft(req_url, tok, *args, **kwargs):
+        res = real_req_soft(req_url, tok, *args, **kwargs)
+        if not packed_80[0] and req_url.endswith("/ckpt-step-40.tar"):
+            packed_80[0] = True
+            meta80 = ckpt_pack.pack(str(remote / "ckpt"), str(remote / "ckpt_pack"))
+            assert meta80["step"] == 80
+            assert meta80["tar"] == "ckpt-step-80.tar"
+        return res
+
+    monkeypatch.setattr(ct, "_req_soft", racing_req_soft)
+    out = tmp_path / "local"
+    dest_tar = str(out / "ckpt.tar")
+    status_path = str(out / "ckpt.json")
+
+    try:
+        saved = ct._download_verified_atomic(
+            url, "tok-race", "ckpt_pack", dest_tar, status_path, meta40,
+            chunk=16_384, workers=1, retries=1, sleep_fn=lambda _s: None,
+        )
+    finally:
+        srv.shutdown()
+
+    assert packed_80[0] is True
+    assert tar40_path.read_bytes() == tar40_bytes_before
+    assert ct.sha256_file(str(tar40_path)) == tar40_sha_before
+    assert saved["step"] == 40
+    assert saved["sha256"] == tar40_sha_before
+    assert (out / "ckpt.tar").read_bytes() == tar40_bytes_before
+
+
+def test_watch_ignores_part_files_and_only_pulls_completed_step_tars(tmp_path, monkeypatch):
+    remote = tmp_path / "runtime"
+    remote.mkdir()
+    _make_ckpt(str(remote), 40, complete=True)
+    meta40 = ckpt_pack.pack(str(remote / "ckpt"), str(remote / "ckpt_pack"))
+    # Simulate an in-progress step 80 pack (.part files only, no completed ckpt-step-80.tar)
+    pack_dir = remote / "ckpt_pack"
+    (pack_dir / "ckpt-step-80.tar.part").write_bytes(b"partial-tar-data")
+    (pack_dir / "ckpt-step-80.json").write_text(json.dumps({
+        "name": "checkpoint-80",
+        "step": 80,
+        "tar": "ckpt-step-80.tar",
+        "bytes": 16,
+        "sha256": "a" * 64,
+    }))
+    _write_status(str(remote), phase="done", finished=True, steps=40)
+
+    srv, url = make_server(str(remote), "tok-part")
+    monkeypatch.setenv("COLAB_RUNTIME_URL", url)
+    monkeypatch.setenv("COLAB_PROXY_TOKEN", "tok-part")
+    out = tmp_path / "local"
+
+    try:
+        res = ct.watch(
+            out=str(out),
+            interval=0.01,
+            remote_dir="ckpt_pack",
+            ckpt_dir="ckpt",
+            chunk=16_384,
+            workers=2,
+            retries=1,
+            sleep_fn=lambda _s: None,
+        )
+    finally:
+        srv.shutdown()
+
+    assert res["reason"] == "done"
+    assert res["last_good_step"] == 40
+    assert res["sha256"] == meta40["sha256"]

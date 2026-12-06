@@ -25,8 +25,13 @@
 #   bash colab/session.sh pack                       # newest checkpoint -> /content/ckpt_pack
 #   bash colab/session.sh unpack                     # /content/ckpt_in (uploaded parts) -> /content/ckpt
 #
-# Resuming in a new runtime: upload checkpoint parts, run `CKPT_DIR=/content/ckpt-pilot bash colab/session.sh unpack`,
-# then run `bash colab/session.sh pilot-train` (which auto-resumes from the newest checkpoint without repeating examples).
+# Resuming in a new runtime (e.g. pilot session 2 from checkpoint-117, 1,270,620,160 B,
+# sha256 b4f0449f7945f3b6e2746f9237baa85f06f272d8a2ac75d7c3916a9d70069338 at ckpt-pilot-box/ckpt.tar):
+#   1. Local: python scripts/colab_transfer.py upload --src ckpt-pilot-box/ckpt.tar --remote-dir content/ckpt_in
+#      (defaults to 8 workers; do not commit ckpt-pilot-box/ckpt.tar)
+#   2. Runtime: CKPT_DIR=/content/ckpt-pilot bash colab/session.sh unpack
+#   3. Runtime: REMAINING_CU=<remaining> CU_PER_HOUR=<measured> bash colab/session.sh pilot-train
+#      (auto-resumes from checkpoint-117 without repeating examples; mid-session pulls use step-named packs)
 # Optional: CKPT_REPO=<user>/<private repo> plus HF_TOKEN also pushes checkpoints to the Hub.
 set -euo pipefail
 MODE=${1:-train}

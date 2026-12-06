@@ -142,18 +142,23 @@ No secret goes onto the runtime.
    dataset repo, anonymously (`scripts/hub_data.py pull --only ...`), and
    the base model from the public Qwen repo.
 2. **Checkpoints stay on the runtime** (`/content/ckpt`, newest two kept).
-   At the end of a session `bash colab/session.sh pack` makes
-   `/content/ckpt_pack/ckpt.tar` (newest checkpoint: adapter, Adam state,
-   scheduler, scaler, RNG; ~0.2–0.3 GB) with its sha256 in `ckpt.json`.
-3. **A local machine downloads it**: `scripts/colab_transfer.py download` reads it over
-   the runtime's HTTP interface (`GET {url}/files/...` with `Range`, 8 MiB
-   chunks, 4 in parallel, each retried), verifies the sha256, and
-   resumes a partial download. The runtime URL and proxy token come from
+   `bash colab/session.sh pack` (and the runtime pack watcher) writes
+   `/content/ckpt_pack/ckpt-step-<N>.tar` atomically (`*.part` then rename)
+   plus `ckpt-step-<N>.json` `{name, step, tar, bytes, sha256}`, and a
+   `ckpt.json` pointer to the latest pack. Older step-named tars are left
+   in place so a later pack cannot overwrite a file being downloaded. The
+   4B-pilot packed checkpoint is ~1.27 GB (adapter + optimizer).
+3. **A local machine downloads it**: `scripts/colab_transfer.py download` and
+   `watch` read only completed step-named tars over the runtime's HTTP
+   interface (`GET {url}/files/...` with `Range`, 8 MiB chunks, a few in
+   parallel, each retried), verifies the sha256, and stores the latest
+   locally as `ckpt.tar`. The runtime URL and proxy token come from
    `get_runtime`, are passed in the environment (`COLAB_RUNTIME_URL`,
    `COLAB_PROXY_TOKEN`) and are never printed or committed.
-4. **Next session** a local machine uploads the same file in 8 MiB base64 parts
-   (`upload`), then `bash colab/session.sh unpack` joins, verifies the
-   sha256 and extracts to `/content/ckpt`, and `train` resumes from it.
+4. **Next session** a local machine uploads that `ckpt.tar` in 8 MiB base64
+   parts (`upload`, default 8 workers), then `bash colab/session.sh unpack`
+   joins, verifies the sha256 and extracts to `/content/ckpt`, and `train`
+   resumes from it.
 
 Why not base64 through `execute_code`: it would put ~1.4× the file into the
 conversation, i.e. ~100 MB of base64 (tens of millions of tokens) for a
@@ -165,8 +170,7 @@ file (CPU only; this is chunk/base64/hash overhead, not the Colab
 network): pack + sha256 0.2 s, download 0.12–0.16 s, upload 0.8–0.95 s
 (base64 + JSON), unpack + verify 0.2 s, for chunk sizes 2–16 MiB. Chunk
 size does not matter locally; 8 MiB is the default because a failed chunk
-is cheap to repeat. The real time is set by the network; the plan assumes
-~2 minutes each way for ~0.25 GB. Reproduce with
+is cheap to repeat. The real time is set by the network; the plan should budget a few minutes each way for a ~1.27 GB pilot checkpoint (session 1 download was 80 s at 15 MiB/s). Reproduce with
 `python scripts/bench_transfer.py`.
 
 ## Alternative: one long background run
@@ -263,13 +267,28 @@ incurring a seventh GPU bill.
 
 ### Resuming across sessions
 
-To resume on a new runtime without repeating seen examples:
+Pilot session 1 (T4) ended at **checkpoint-117** (measured speed 7.37 s/step
+including eval, ~6.0–6.4 s/step between evals). The packed checkpoint is
+`1,270,620,160` bytes (~1.27 GB, adapter + optimizer), sha256
+`b4f0449f7945f3b6e2746f9237baa85f06f272d8a2ac75d7c3916a9d70069338`, stored
+locally at `ckpt-pilot-box/ckpt.tar` (repo workdir; not committed).
+
+Start session 2 only after the `max_pixels` fix and step-named checkpoint
+packing are on `main` (otherwise `train.py` hits the read-only `max_pixels`
+`AttributeError` on startup, and 10-minute mid-session pulls can race on a
+shared `ckpt.tar`).
+
+To resume session 2 on a new runtime without repeating seen examples:
 
 ```bash
-# 1. After uploading the previous checkpoint parts to /content/ckpt_in:
+# 1. From the local machine, upload the session-1 tar (default 8 workers):
+python scripts/colab_transfer.py upload --src ckpt-pilot-box/ckpt.tar --remote-dir content/ckpt_in
+
+# 2. On the runtime, verify and unpack into /content/ckpt-pilot:
 CKPT_DIR=/content/ckpt-pilot bash colab/session.sh unpack
-# 2. Resume training (auto-loads newest checkpoint-* and starts at global_step * 16):
-REMAINING_CU=6.125 CU_PER_HOUR=1.5 bash colab/session.sh pilot-train
+
+# 3. Start training (auto-resumes from checkpoint-117, no repeated examples):
+REMAINING_CU=<remaining> CU_PER_HOUR=<measured> bash colab/session.sh pilot-train
 ```
 
 ### Decision rules (7.0 CU hard cap)

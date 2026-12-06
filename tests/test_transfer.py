@@ -40,6 +40,10 @@ def test_download_then_resume_on_new_runtime(server, tmp_path):
     _fake_ckpt(str(server))
     meta = ckpt_pack.pack(str(server / "ckpt"), str(server / "ckpt_pack"))
     assert meta["step"] == 400  # newest only
+    assert meta["tar"] == "ckpt-step-400.tar"
+    assert (server / "ckpt_pack" / "ckpt-step-400.tar").is_file()
+    assert (server / "ckpt_pack" / "ckpt-step-400.json").is_file()
+    assert not (server / "ckpt_pack" / "ckpt.tar").exists()
     out = tmp_path / "local"
     got = ct.download("ckpt_pack", str(out), chunk=100_000, workers=3)
     assert got["sha256"] == meta["sha256"]
@@ -73,11 +77,17 @@ def test_wrong_token_is_refused(server, tmp_path, monkeypatch):
 
 def test_unpack_detects_bad_part(server, tmp_path):
     _fake_ckpt(str(server))
-    ckpt_pack.pack(str(server / "ckpt"), str(server / "ckpt_pack"))
-    ct.upload(str(server / "ckpt_pack" / "ckpt.tar"), "ckpt_in", chunk=50_000)
+    meta = ckpt_pack.pack(str(server / "ckpt"), str(server / "ckpt_pack"))
+    ct.upload(str(server / "ckpt_pack" / meta["tar"]), "ckpt_in", chunk=50_000)
     p = server / "ckpt_in" / "part-00001"
     b = bytearray(p.read_bytes())
     b[0] ^= 1
     p.write_bytes(bytes(b))
     with pytest.raises(SystemExit, match="MISMATCH"):
         ckpt_pack.unpack(str(server / "ckpt_in"), str(tmp_path / "out"))
+
+
+def test_upload_default_workers_is_8():
+    import inspect
+    sig = inspect.signature(ct.upload)
+    assert sig.parameters["workers"].default == 8
