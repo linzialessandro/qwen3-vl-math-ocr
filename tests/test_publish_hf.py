@@ -354,3 +354,57 @@ def test_skip_space_plans_no_space_actions(tmp_path, capsys):
     assert "qwen3-vl-math-ocr-GGUF" in out
     assert "type=space" not in out and "space repo" not in out
     assert "ADAPTER_REPO_ID" not in out
+
+
+def test_adapter_upload_excludes_pickles_and_old_readme(tmp_path, monkeypatch):
+    import fnmatch
+
+    adapter_dir, gguf_dir, metrics_path, baselines_path = _make_release_fixture(tmp_path)
+    (adapter_dir / "training_args.bin").write_bytes(b"pickle")
+    (adapter_dir / "weights.pt").write_bytes(b"pickle")
+    (adapter_dir / "state.pth").write_bytes(b"pickle")
+    (adapter_dir / "extra.pkl").write_bytes(b"pickle")
+    (adapter_dir / "raw.pickle").write_bytes(b"pickle")
+    (adapter_dir / "README.md").write_text("old auto-generated card", encoding="utf-8")
+    (adapter_dir / "SHA256SUMS").write_text("deadbeef  training_args.bin\n", encoding="utf-8")
+    (adapter_dir / "adapter_model.safetensors").write_bytes(b"safe")
+
+    monkeypatch.setenv("HF_TOKEN", "hf_IGNORE_TEST_TOKEN")
+    folder_calls = []
+
+    class FakeHfApi:
+        def __init__(self, token=None):
+            pass
+
+        def create_repo(self, **kwargs):
+            pass
+
+        def upload_folder(self, **kwargs):
+            folder_calls.append(kwargs)
+
+        def upload_file(self, **kwargs):
+            pass
+
+        def add_space_variable(self, **kwargs):
+            pass
+
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(HfApi=FakeHfApi))
+
+    rc = publish_hf.main([
+        "--user", "linzialessandro",
+        "--name", "qwen3-vl-math-ocr",
+        "--adapter-dir", str(adapter_dir),
+        "--gguf-dir", str(gguf_dir),
+        "--metrics", str(metrics_path),
+        "--baselines", str(baselines_path),
+        "--skip-space",
+        "--execute",
+    ])
+    assert rc == 0
+    assert len(folder_calls) == 1
+    patterns = folder_calls[0]["ignore_patterns"]
+    for blocked in ("training_args.bin", "weights.pt", "state.pth", "extra.pkl", "raw.pickle", "README.md", "SHA256SUMS"):
+        assert any(fnmatch.fnmatch(blocked, pat) for pat in patterns), f"{blocked} not excluded by {patterns}"
+    for allowed in ("adapter_config.json", "adapter_model.safetensors", "tokenizer.json"):
+        assert not any(fnmatch.fnmatch(allowed, pat) for pat in patterns), f"{allowed} unexpectedly excluded"
+

@@ -34,6 +34,17 @@ DEFAULT_SPACE_DIR = os.path.join(ROOT, "space")
 DEFAULT_TEMPLATE = build_model_card.DEFAULT_TEMPLATE
 DEFAULT_BASE_MODEL = build_model_card.DEFAULT_BASE_MODEL
 
+ADAPTER_IGNORE_PATTERNS = [
+    "*.bin",
+    "*.pt",
+    "*.pth",
+    "*.pkl",
+    "*.pickle",
+    "README.md",
+    "SHA256SUMS",
+]
+SPACE_IGNORE_PATTERNS = ["__pycache__", "*.pyc"]
+
 
 class PublicGateError(ValueError):
     """Raised when --public is requested but the fine-tuned model fails the pix2tex gate."""
@@ -194,6 +205,7 @@ def build_plan(
             "repo_id": adapter_repo,
             "repo_type": "model",
             "folder_path": adapter_dir,
+            "ignore_patterns": list(ADAPTER_IGNORE_PATTERNS),
         },
         {
             "action": "upload_file",
@@ -252,6 +264,7 @@ def build_plan(
             "repo_id": space_repo,
             "repo_type": "space",
             "folder_path": space_dir,
+            "ignore_patterns": list(SPACE_IGNORE_PATTERNS),
         },
         {
             "action": "add_space_variable",
@@ -352,7 +365,12 @@ def execute_plan(plan, *, model_card_text, gguf_card_text, token, api=None):
                     flush=True,
                 )
             elif kind == "upload_folder":
-                ignore = ["__pycache__", "*.pyc"] if step["repo_type"] == "space" else None
+                ignore = step.get("ignore_patterns")
+                if ignore is None:
+                    if step["repo_type"] == "space":
+                        ignore = list(SPACE_IGNORE_PATTERNS)
+                    elif step["repo_type"] == "model":
+                        ignore = list(ADAPTER_IGNORE_PATTERNS)
                 kwargs = {
                     "folder_path": step["folder_path"],
                     "repo_id": step["repo_id"],
