@@ -542,6 +542,14 @@ def parse_args(argv=None):
     return ap.parse_args(argv)
 
 
+def set_image_processor_max_pixels(ip, max_pixels):
+    try:
+        ip.max_pixels = max_pixels
+    except AttributeError:
+        if isinstance(getattr(ip, "size", None), dict) and "longest_edge" in ip.size:
+            ip.size = {**ip.size, "longest_edge": max_pixels}
+
+
 def main(argv=None):
     raw_argv = sys.argv[1:] if argv is None else list(argv)
     a = parse_args(raw_argv)
@@ -596,7 +604,7 @@ def main(argv=None):
     if a.max_pixels is not None and hasattr(processor, "image_processor"):
         ip = processor.image_processor
         if hasattr(ip, "max_pixels"):
-            ip.max_pixels = a.max_pixels
+            set_image_processor_max_pixels(ip, a.max_pixels)
 
     train = Pairs(a.data, load_mix(a.data, a.split, a.mix, a.seed), a.target,
                   repair_targets=a.repair_targets)
