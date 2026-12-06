@@ -23,7 +23,8 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 DEFAULT_TEMPLATE = os.path.join(ROOT, "docs", "model-card-template.md")
 DEFAULT_BASE_MODEL = "Qwen/Qwen3-VL-2B-Instruct"
 DEFAULT_DATASET = "linzialessandro/math-ocr-data"
-DEFAULT_SPACE_URL = "https://huggingface.co/spaces/linzialessandro/qwen3-vl-math-ocr"
+DEFAULT_COLAB_URL = "https://colab.research.google.com/github/linzialessandro/qwen3-vl-math-ocr/blob/main/notebooks/demo.ipynb"
+DEFAULT_SPACE_URL = DEFAULT_COLAB_URL
 DEFAULT_LICENSE = "cc-by-nc-sa-4.0"
 DEFAULT_PIPELINE_TAG = "image-text-to-text"
 DEFAULT_METRICS_LINK = "results/finetuned_final/metrics.json"
@@ -422,7 +423,10 @@ def render_model_card(
     )
 
     # Replace template title & copy instructions
-    space_part = f" Interactive demo: [Hugging Face Space]({space_url})." if space_url else ""
+    colab_badge = (
+        f"[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)]({space_url})"
+    )
+    space_part = f" Interactive demo notebook: {colab_badge}." if space_url else ""
     body = re.sub(
         r"^# Model card \(template\)\n+Copy this file to the Hugging Face model repo[^\n]*\n(?:[^\n]+\n)*",
         (
