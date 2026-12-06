@@ -33,7 +33,61 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+from mathocr.postprocess import repair as repair_latex  # noqa: E402
 from mathocr.prompt import messages, prepare_image  # noqa: E402
+
+# v2 pilot (Qwen3-VL-4B QLoRA on T4) planning constants (throughput is an estimate
+# until measured in the first 30-step smoke run).
+PILOT_MODEL = "unsloth/Qwen3-VL-4B-Instruct-unsloth-bnb-4bit"
+PILOT_FALLBACK_MODEL = "Qwen/Qwen3-VL-4B-Instruct"
+PILOT_MIX = ["mathwriting=8000", "crohme2019=4000", "im2latex=4000"]
+PILOT_SEED = 3407
+PILOT_EFFECTIVE_BATCH = 16
+PILOT_ESTIMATED_EX_PER_SEC = 1.3
+PILOT_TRAIN_SESSIONS = 2
+PILOT_NET_TRAIN_MINUTES_PER_SESSION = 25
+PILOT_SMOKE_STEPS = 30
+PILOT_MAX_PIXELS = 448 * 448
+PILOT_OOM_MAX_PIXELS = 384 * 384
+
+
+def pilot_steps_for_throughput(
+    ex_per_sec=PILOT_ESTIMATED_EX_PER_SEC,
+    sessions=PILOT_TRAIN_SESSIONS,
+    net_minutes_per_session=PILOT_NET_TRAIN_MINUTES_PER_SESSION,
+    effective_batch=PILOT_EFFECTIVE_BATCH,
+):
+    """Derive pilot --max-steps from (estimated or measured) examples/sec."""
+    if ex_per_sec <= 0:
+        raise ValueError(f"ex_per_sec must be positive, got {ex_per_sec}")
+    total_examples = float(ex_per_sec) * (float(net_minutes_per_session) * 60.0) * int(sessions)
+    return max(1, int(round(total_examples / int(effective_batch))))
+
+
+PILOT_DEFAULT_MAX_STEPS = pilot_steps_for_throughput()
+
+PRESETS = {
+    "pilot-4b": {
+        "model": PILOT_MODEL,
+        "unsloth": True,
+        "load_in_4bit": True,
+        "finetune_vision": True,
+        "lora_r": 32,
+        "precision": "auto",
+        "batch_size": 2,
+        "grad_accum": 8,
+        "max_pixels": PILOT_MAX_PIXELS,
+        "mix": list(PILOT_MIX),
+        "seed": PILOT_SEED,
+        "repair_targets": True,
+        "save_every_minutes": 10.0,
+        "max_steps": PILOT_DEFAULT_MAX_STEPS,
+        "warmup_steps": 15,
+        "save_steps": 40,
+        "eval_steps": 60,
+        "logging_steps": 10,
+    },
+}
 
 
 def status(out, **k):
@@ -68,15 +122,19 @@ def load_mix(data, split, mix, seed):
 class Pairs:
     """Lazy dataset: images are opened only when a batch needs them."""
 
-    def __init__(self, data, recs, target="latex_norm"):
+    def __init__(self, data, recs, target="latex_norm", repair_targets=False):
         self.data, self.recs, self.target = data, recs, target
+        self.repair_targets = repair_targets
 
     def __len__(self):
         return len(self.recs)
 
     def __getitem__(self, i):
         r = self.recs[i]
-        return {"image": os.path.join(self.data, r["image"]), "latex": r[self.target]}
+        latex = r[self.target]
+        if self.repair_targets:
+            latex = repair_latex(latex)
+        return {"image": os.path.join(self.data, r["image"]), "latex": latex}
 
 
 def augment(img, rng):
@@ -104,8 +162,9 @@ def augment(img, rng):
 class Collator:
     """Chat template with the image, labels only on the assistant answer."""
 
-    def __init__(self, processor, max_len=1024, augment_p=0.0, seed=0):
+    def __init__(self, processor, max_len=1024, augment_p=0.0, seed=0, max_pixels=None):
         self.p, self.max_len, self.augment_p = processor, max_len, augment_p
+        self.max_pixels = max_pixels
         self.rng = random.Random(seed)
         tok = processor.tokenizer
         self.start = tok.encode("<|im_start|>assistant\n", add_special_tokens=False)
@@ -115,7 +174,7 @@ class Collator:
         import torch
         from PIL import Image
 
-        imgs = [prepare_image(Image.open(b["image"])) for b in batch]
+        imgs = [prepare_image(Image.open(b["image"]), max_pixels=self.max_pixels) for b in batch]
         if self.augment_p:
             imgs = [augment(im, self.rng) if self.rng.random() < self.augment_p else im for im in imgs]
         msgs = [messages(im, b["latex"]) for im, b in zip(imgs, batch)]
@@ -140,16 +199,47 @@ class Collator:
         return enc
 
 
-def use_bf16(precision, cuda):
+def use_bf16(precision, cuda, capability=None):
     """bf16 on Ampere or newer (L4, A100), fp16 on a T4. torch reports bf16 as
     "supported" on a T4 through emulation, which is slow and not what we want,
     so decide on the compute capability, not on is_bf16_supported()."""
-    import torch
     if precision == "bf16":
         return bool(cuda)
     if precision == "fp16" or not cuda:
         return False
-    return torch.cuda.get_device_capability()[0] >= 8
+    if capability is None:
+        import torch
+        capability = torch.cuda.get_device_capability()
+    return capability[0] >= 8
+
+
+def verify_model_repo(model_id, api=None):
+    """Verify a remote Hugging Face model repo exists before loading; local paths pass."""
+    if os.path.isdir(model_id):
+        return
+    if api is None:
+        from huggingface_hub import HfApi
+        api = HfApi()
+    try:
+        from huggingface_hub.utils import GatedRepoError, RepositoryNotFoundError, RevisionNotFoundError
+        not_found = (RepositoryNotFoundError, RevisionNotFoundError, GatedRepoError)
+    except Exception:
+        not_found = ()
+    try:
+        api.model_info(model_id)
+    except not_found as exc:
+        raise RuntimeError(
+            f"Model repo '{model_id}' was not found or is inaccessible on Hugging Face Hub. "
+            f"Pass --model <repo_id> (for example --model {PILOT_FALLBACK_MODEL}) to override."
+        ) from exc
+    except Exception as exc:
+        # Surface 404/401/403 HTTP errors clearly even if wrapped, while allowing offline cache runs.
+        msg = str(exc)
+        if any(code in msg for code in ("404", "Repository Not Found", "not found")):
+            raise RuntimeError(
+                f"Model repo '{model_id}' was not found on Hugging Face Hub. "
+                f"Pass --model <repo_id> (for example --model {PILOT_FALLBACK_MODEL}) to override."
+            ) from exc
 
 
 def latest_checkpoint(out):
@@ -207,8 +297,10 @@ def pull_hub_checkpoint(repo, out):
     return dst
 
 
-def main():
+def build_parser():
     ap = argparse.ArgumentParser()
+    ap.add_argument("--preset", default=None, choices=sorted(PRESETS),
+                    help="named training preset (e.g. pilot-4b); explicit flags override preset values")
     ap.add_argument("--data", required=True)
     ap.add_argument("--out", required=True)
     ap.add_argument("--split", default="train")
@@ -223,6 +315,16 @@ def main():
                     help="also adapt the vision tower (default: language model only)")
     ap.add_argument("--batch-size", type=int, default=8)
     ap.add_argument("--grad-accum", type=int, default=2)
+    ap.add_argument("--max-pixels", type=int, default=None,
+                    help="optional pixel area cap applied to image resize and image processor (e.g. 200704 for 448x448)")
+    ap.add_argument("--oom-fallback", action="store_true",
+                    help="T4 OOM fallback: set max-pixels=384*384, batch-size=1, grad-accum=16 (explicit flags still override)")
+    ap.add_argument("--pilot-smoke", action="store_true",
+                    help="30-step smoke mode for measuring s/step and VRAM before full pilot training")
+    ap.add_argument("--measured-ex-per-sec", type=float, default=None,
+                    help="derive --max-steps for 2 pilot train sessions from measured examples/sec")
+    ap.add_argument("--repair-targets", action="store_true",
+                    help="re-glue spaced environment names (e.g. \\begin { m a t r i x }) in training targets")
     ap.add_argument("--lr", type=float, default=2e-4)
     ap.add_argument("--max-steps", type=int, default=3000)
     ap.add_argument("--warmup-steps", type=int, default=50)
@@ -244,14 +346,51 @@ def main():
     ap.add_argument("--seed", type=int, default=3407)
     ap.add_argument("--cpu", action="store_true")
     ap.add_argument("--workers", type=int, default=4)
-    a = ap.parse_args()
+    return ap
+
+
+def parse_args(argv=None):
+    pre = argparse.ArgumentParser(add_help=False)
+    pre.add_argument("--preset", default=None, choices=sorted(PRESETS))
+    pre.add_argument("--oom-fallback", action="store_true")
+    pre.add_argument("--pilot-smoke", action="store_true")
+    pre.add_argument("--measured-ex-per-sec", type=float, default=None)
+    known, _ = pre.parse_known_args(argv)
+
+    ap = build_parser()
+    defaults = {}
+    if known.preset:
+        defaults.update(PRESETS[known.preset])
+    if known.oom_fallback:
+        defaults.update({
+            "max_pixels": PILOT_OOM_MAX_PIXELS,
+            "batch_size": 1,
+            "grad_accum": 16,
+        })
+    if known.measured_ex_per_sec is not None:
+        defaults["max_steps"] = pilot_steps_for_throughput(known.measured_ex_per_sec)
+    if known.pilot_smoke:
+        defaults.update({
+            "max_steps": PILOT_SMOKE_STEPS,
+            "warmup_steps": 5,
+            "save_steps": 1000,
+            "eval_steps": 1000,
+        })
+    if defaults:
+        ap.set_defaults(**defaults)
+    return ap.parse_args(argv)
+
+
+def main(argv=None):
+    a = parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
 
     import torch
     from transformers import (AutoModelForImageTextToText, AutoProcessor, Trainer,
                               TrainerCallback, TrainingArguments)
 
-    status(a.out, phase="load_model", model=a.model)
+    status(a.out, phase="load_model", model=a.model, preset=a.preset)
+    verify_model_repo(a.model)
     cuda = torch.cuda.is_available() and not a.cpu
     bf16 = use_bf16(a.precision, cuda)
     compute_dtype = torch.bfloat16 if bf16 else (torch.float16 if cuda else torch.float32)
@@ -287,14 +426,19 @@ def main():
     trainable = sum(p.numel() for p in model.parameters() if p.requires_grad)
     total = sum(p.numel() for p in model.parameters())
     processor.tokenizer.padding_side = "right"
+    if a.max_pixels is not None and hasattr(processor, "image_processor"):
+        ip = processor.image_processor
+        if hasattr(ip, "max_pixels"):
+            ip.max_pixels = a.max_pixels
 
-    train = Pairs(a.data, load_mix(a.data, a.split, a.mix, a.seed), a.target)
+    train = Pairs(a.data, load_mix(a.data, a.split, a.mix, a.seed), a.target,
+                  repair_targets=a.repair_targets)
     val_recs = []
     for spec in a.mix:
         p = os.path.join(a.data, f"{spec.split('=')[0]}_{a.val_split}.jsonl")
         if os.path.exists(p):
             val_recs += [json.loads(l) for l in open(p)][: a.val_per_source]
-    val = Pairs(a.data, val_recs, a.target) if val_recs else None
+    val = Pairs(a.data, val_recs, a.target, repair_targets=a.repair_targets) if val_recs else None
 
     resume = latest_checkpoint(a.out)
     if not resume and a.hub_repo:
@@ -332,7 +476,8 @@ def main():
         callbacks.append(_TimeSave(a.save_every_minutes))
 
     trainer = Trainer(model=model, args=args, train_dataset=train, eval_dataset=val,
-                      data_collator=Collator(processor, augment_p=a.augment_p, seed=a.seed),
+                      data_collator=Collator(processor, augment_p=a.augment_p, seed=a.seed,
+                                             max_pixels=a.max_pixels),
                       callbacks=callbacks)
     status(a.out, phase="train_start", n_train=len(train), n_val=len(val) if val else 0,
            trainable=trainable, total=total, resume=resume, bf16=bf16)

@@ -1,4 +1,6 @@
 """The one instruction used for zero-shot, training and evaluation."""
+import math
+
 from PIL import Image
 
 INSTRUCTION = (
@@ -12,7 +14,7 @@ MAX_SIDE = 768
 MIN_SIDE = 64
 
 
-def prepare_image(img):
+def prepare_image(img, max_pixels=None):
     img = img.convert("RGB")
     w, h = img.size
     s = min(1.0, MAX_SIDE / max(w, h))
@@ -21,7 +23,13 @@ def prepare_image(img):
         if max(w, h) * s > 2 * MAX_SIDE:
             s = 2 * MAX_SIDE / max(w, h)
     if s != 1.0:
-        img = img.resize((max(1, round(w * s)), max(1, round(h * s))), Image.BICUBIC)
+        w, h = max(1, round(w * s)), max(1, round(h * s))
+        img = img.resize((w, h), Image.BICUBIC)
+    if max_pixels is not None and w * h > max_pixels:
+        ps = math.sqrt(max_pixels / (w * h))
+        nw = max(1, int(w * ps))
+        nh = max(1, int(h * ps))
+        img = img.resize((nw, nh), Image.BICUBIC)
     return img
 
 

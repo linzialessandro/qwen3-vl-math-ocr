@@ -91,7 +91,7 @@ python scripts/hub_data.py pull --dir data/full --repo linzialessandro/math-ocr-
 - **Compute.** Fine-tuning is budgeted at about **20 Google Colab compute
   units** (a T4 or L4), enough for one epoch on the 63,700-example mix.
   Data prep and packing run on CPU, not on a GPU. Session plans are in
-  [docs/gpu-plan.md](docs/gpu-plan.md).
+  [docs/gpu-plan.md](docs/gpu-plan.md) (including the [v2 4B QLoRA pilot](docs/gpu-plan.md#v2-pilot)).
 
 ## Roadmap
 

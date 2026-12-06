@@ -194,3 +194,72 @@ for `colab/session.sh`) but is not part of this plan. The only credential
 involved is the short-lived runtime proxy token for the transfer, which
 `get_runtime` returns and which is kept in the environment of one local
 command.
+
+## v2 pilot
+
+The v2 pilot tests whether scaling to a 4B vision-language model with vision-tower
+adaptation and repaired environment targets clears the quality gate on a free
+Colab T4 (16 GB, fp16) within a 3.0 CU engineering budget. Everything below
+runs through `--preset pilot-4b` in `scripts/train.py`, `scripts/pilot_gate.py`,
+and the `pilot-smoke` / `pilot-train` / `pilot-eval` modes in `colab/session.sh`
+(tokenless flow, anonymous data pull).
+
+### Spec
+
+| Item | Value |
+|---|---|
+| Base model | `Qwen/Qwen3-VL-4B-Instruct` (4.44B, Apache-2.0); preset default `unsloth/Qwen3-VL-4B-Instruct-unsloth-bnb-4bit` (verified at run time; override with `--model`) |
+| Method | Unsloth 4-bit QLoRA (`--unsloth --load-in-4bit`), `r=32`, `alpha=32`, vision tower + language model (`--finetune-vision`), gradient checkpointing `"unsloth"`, `fp16` on T4 (`bf16` only on compute capability `>= 8`) |
+| Batch & resolution | `batch_size=2`, `grad_accum=8` (effective batch 16); `max_pixels=448×448` (`200,704`) applied to both image resize and image processor |
+| Checkpointing | `--save-steps 40`, `--eval-steps 60`, `--save-every-minutes 10`, `--deadline-ts` capped at `<= 35 min` (free T4 runtimes vanish around ~40 min) |
+| Data slice | Deterministic stratified 16,000-example slice (`8,000` MathWriting human, `4,000` CROHME, `4,000` IM2LATEX; seed `3407`) with `--repair-targets` so environment names are trained unspaced (`\begin{matrix}`, not `\begin { m a t r i x }`); v1 data files on disk stay untouched |
+| Gate | MathWriting (n=250) normalized exact match `>= 48.5%` **and** raw compile rate `>= 99%` on all four test sets (n=250 each; v1 was 44.4% MathWriting EM and 95.2% raw compile on IM2LATEX/MathWriting) |
+
+### Throughput, step count, and compute budget
+
+All throughput, step, and CU figures below are **estimate, to be measured in the
+first session** (the 30-step `--pilot-smoke` run):
+
+| Item | Estimate (to be measured in the first session) |
+|---|---|
+| Throughput | ~1.3 ex/s (~12.3 s/step at effective batch 16) |
+| Net training per 35-min session | ~25 min (~10 min setup, pip, anonymous data pull, model download, pack/transfer) |
+| Steps / examples per train session | ~122 steps (~1,950 examples) |
+| Total train sessions | 2 × 35 min = 1.75 CU (at 1.5 CU/h T4 planning rate) |
+| Eval session | 1 × 25 min = 0.625 CU (`pilot-eval` on 250 test images × 4 sources) |
+| **Total planned steps / examples** | **244 steps (~3,904 examples, ~24% of the 16k slice — not the full slice)** |
+| **Total planned CU** | **2.375 CU** (hard cap **3.0 CU**; running the 30-step smoke inside session 1 fits inside 2.375 CU, or ~0.40 CU if run standalone -> 2.775 CU) |
+
+`--max-steps` is derived from `pilot_steps_for_throughput(ex_per_sec)` (244 at
+the 1.3 ex/s estimate). Always run `pilot-smoke` (30 steps) first to measure
+actual `s/step` and peak VRAM before launching the full cosine schedule.
+
+### Risk and decision rules
+
+- **Step-budget risk.** At the 1.3 ex/s estimate, two 35-minute sessions see only
+  ~244 steps (~3.9k examples), which may not plausibly reach the 48.5%
+  MathWriting EM gate (v1 2B reached 34.8% at 1,236 steps and 44.4% at 4,000
+  steps).
+- **Throughput scaling.** Measure real `ex/s` in the 30-step smoke and pass
+  `--measured-ex-per-sec <val>` (or `MEASURED_EX_PER_SEC=<val>` to
+  `colab/session.sh`) so `--max-steps` fits two sessions cleanly. If measured
+  throughput is `>= 2.0 ex/s` (`<= 8 s/step`), the same two sessions fit
+  `>= 375` steps (`>= 6,000` examples) within the same 2.375 CU.
+- **Slow-throughput fallback.** If measured throughput is `< 0.8 ex/s`
+  (`> 20 s/step`, `< 150` steps across two sessions), stop the 4B pilot and fall
+  back to `Qwen/Qwen3-VL-2B-Instruct` with `r=32`, `--finetune-vision`, and
+  `--repair-targets`.
+- **Hard cap.** Never exceed 3.0 CU for the pilot.
+- **Local gate check.** Pull predictions back and run
+  `python scripts/pilot_gate.py score <pred_dir>` on a machine with `pdflatex`
+  installed; the script refuses to report `PASS` if `pdflatex` is unavailable.
+
+### OOM fallback
+
+If the 4B QLoRA run hits CUDA OOM on a 16 GB T4 at `max_pixels=448×448` and
+`batch_size=2`, pass `--oom-fallback` to `scripts/train.py` (or set
+`OOM_FALLBACK=1` when calling `colab/session.sh`). This drops `max_pixels` to
+`384×384` (`147,456`), sets `--batch-size 1`, and raises `--grad-accum 16` to
+keep effective batch size at 16. For `scripts/pilot_gate.py predict`,
+`--oom-fallback` similarly drops `max_pixels` to `384×384` and caps batch size
+at 4.
