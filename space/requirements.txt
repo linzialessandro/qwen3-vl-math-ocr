@@ -1,4 +1,4 @@
-gradio>=5.0
+gradio>=5.0,<6
 torch
 torchvision
 transformers>=4.57

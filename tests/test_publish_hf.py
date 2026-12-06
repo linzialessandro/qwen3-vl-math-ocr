@@ -96,7 +96,7 @@ def _make_release_fixture(tmp_path, metrics=None):
     return adapter_dir, gguf_dir, metrics_path, baselines_path
 
 
-def _make_fake_hf_api(*, extra_remote_files=None):
+def _make_fake_hf_api(*, extra_remote_files=None, hardware_error=None):
     """Build a FakeHfApi class and shared state for offline publish tests."""
     state = {
         "init_tokens": [],
@@ -121,15 +121,18 @@ def _make_fake_hf_api(*, extra_remote_files=None):
             bucket = state["repo_files"].setdefault(key, set())
             allow = kwargs.get("allow_patterns")
             ignore = kwargs.get("ignore_patterns")
-            for fname in sorted(os.listdir(kwargs["folder_path"])):
-                full = os.path.join(kwargs["folder_path"], fname)
-                if not os.path.isfile(full):
-                    continue
-                if allow is not None and not any(fnmatch.fnmatch(fname, p) for p in allow):
-                    continue
-                if ignore is not None and any(fnmatch.fnmatch(fname, p) for p in ignore):
-                    continue
-                bucket.add(fname)
+            root = kwargs["folder_path"]
+            for dirpath, _dirnames, filenames in os.walk(root):
+                for fname in sorted(filenames):
+                    full = os.path.join(dirpath, fname)
+                    rel = os.path.relpath(full, root).replace(os.sep, "/")
+                    if allow is not None and not any(fnmatch.fnmatch(rel, p) for p in allow):
+                        continue
+                    if ignore is not None and any(
+                        fnmatch.fnmatch(rel, p) or fnmatch.fnmatch(fname, p) for p in ignore
+                    ):
+                        continue
+                    bucket.add(rel)
 
         def upload_file(self, **kwargs):
             state["calls"].append(("upload_file", kwargs))
@@ -153,6 +156,11 @@ def _make_fake_hf_api(*, extra_remote_files=None):
 
         def add_space_variable(self, **kwargs):
             state["calls"].append(("add_space_variable", kwargs))
+
+        def request_space_hardware(self, **kwargs):
+            state["calls"].append(("request_space_hardware", kwargs))
+            if hardware_error is not None:
+                raise hardware_error
 
     return FakeHfApi, state
 
@@ -570,4 +578,163 @@ def test_build_gguf_readme_includes_license_base_model_caveats_and_llamacpp_flag
     assert "-c 4096 --image-max-tokens 1024" in body
     assert "--temp 0" in body
     assert "Transcribe the mathematical formula in this image into LaTeX." in body
+
+
+def test_space_only_dry_run_plans_only_space_and_zerogpu(capsys, monkeypatch):
+    secret_token = "hf_SPACE_ONLY_DRY_RUN_SECRET_777"
+    monkeypatch.setenv("HF_TOKEN", secret_token)
+
+    rc = publish_hf.main([
+        "--user", "linzialessandro",
+        "--name", "qwen3-vl-math-ocr",
+        "--space-only",
+        "--public",
+    ])
+    assert rc == 0
+    captured = capsys.readouterr()
+    out = captured.out + captured.err
+
+    assert "space repo" in out
+    assert "zero-a10g" in out
+    assert "create_repo linzialessandro/qwen3-vl-math-ocr (type=space, visibility=private, sdk=gradio, hardware=zero-a10g)" in out
+    assert "verify_repo_files linzialessandro/qwen3-vl-math-ocr (type=space" in out
+    assert "add_space_variable linzialessandro/qwen3-vl-math-ocr ADAPTER_REPO_ID=linzialessandro/qwen3-vl-math-ocr" in out
+    assert "request_space_hardware linzialessandro/qwen3-vl-math-ocr (hardware=zero-a10g)" in out
+    assert "update_repo_settings linzialessandro/qwen3-vl-math-ocr (type=space, visibility=public)" in out
+
+    # Must not plan adapter or GGUF repos/uploads
+    assert "adapter repo" not in out
+    assert "gguf repo" not in out
+    assert "qwen3-vl-math-ocr-GGUF" not in out
+    assert "type=model" not in out
+    assert "upload_file" not in out
+    assert secret_token not in out
+
+
+def test_space_only_public_execute_end_to_end(capsys, monkeypatch):
+    secret_token = "hf_SPACE_ONLY_EXEC_SECRET_888"
+    monkeypatch.setenv("HF_TOKEN", secret_token)
+
+    FakeHfApi, state = _make_fake_hf_api(
+        extra_remote_files={"linzialessandro/qwen3-vl-math-ocr": [".gitattributes"]}
+    )
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(HfApi=FakeHfApi))
+
+    rc = publish_hf.main([
+        "--user", "linzialessandro",
+        "--name", "qwen3-vl-math-ocr",
+        "--space-only",
+        "--public",
+        "--execute",
+    ])
+    assert rc == 0
+    assert state["init_tokens"] == [secret_token]
+
+    captured = capsys.readouterr()
+    assert secret_token not in (captured.out + captured.err)
+
+    calls = state["calls"]
+    call_names = [name for name, _ in calls]
+    assert call_names == [
+        "create_repo",
+        "upload_folder",
+        "list_repo_files",
+        "add_space_variable",
+        "request_space_hardware",
+        "update_repo_settings",
+    ]
+
+    # Only the Space repo is created, private first, with zero-a10g
+    _, create_kw = calls[0]
+    assert create_kw == {
+        "repo_id": "linzialessandro/qwen3-vl-math-ocr",
+        "repo_type": "space",
+        "private": True,
+        "exist_ok": True,
+        "space_sdk": "gradio",
+        "space_hardware": "zero-a10g",
+    }
+
+    # Only space/ is uploaded, with explicit allow list and __pycache__ ignored
+    _, upload_kw = calls[1]
+    assert upload_kw["repo_type"] == "space"
+    assert upload_kw["allow_patterns"] == publish_hf.SPACE_EXPECTED_FILES
+    assert "__pycache__" in upload_kw["ignore_patterns"]
+    assert "*.pyc" in upload_kw["ignore_patterns"]
+    uploaded_space = state["repo_files"][("linzialessandro/qwen3-vl-math-ocr", "space")]
+    assert uploaded_space == set(publish_hf.SPACE_EXPECTED_FILES)
+
+    # Public variable ADAPTER_REPO_ID set (no secrets)
+    _, var_kw = calls[3]
+    assert var_kw == {
+        "repo_id": "linzialessandro/qwen3-vl-math-ocr",
+        "key": "ADAPTER_REPO_ID",
+        "value": "linzialessandro/qwen3-vl-math-ocr",
+    }
+
+    # Hardware requested is zero-a10g only
+    _, hw_kw = calls[4]
+    assert hw_kw == {
+        "repo_id": "linzialessandro/qwen3-vl-math-ocr",
+        "hardware": "zero-a10g",
+    }
+
+    # Flipped public only at the end
+    _, pub_kw = calls[5]
+    assert pub_kw == {
+        "repo_id": "linzialessandro/qwen3-vl-math-ocr",
+        "private": False,
+        "repo_type": "space",
+    }
+
+    # No model/GGUF repos touched
+    assert all(kw.get("repo_type") != "model" for _, kw in calls)
+    assert all("GGUF" not in str(kw.get("repo_id", "")) for _, kw in calls)
+
+
+def test_space_only_payment_error_aborts_without_fallback_or_public_flip(monkeypatch):
+    secret_token = "hf_SPACE_BILLING_SECRET_999"
+    monkeypatch.setenv("HF_TOKEN", secret_token)
+
+    FakeHfApi, state = _make_fake_hf_api(
+        hardware_error=RuntimeError(
+            f"402 Payment Required: please add a payment method to upgrade (token={secret_token})"
+        )
+    )
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(HfApi=FakeHfApi))
+
+    with pytest.raises(RuntimeError, match="billing/payment") as exc_info:
+        publish_hf.main([
+            "--user", "linzialessandro",
+            "--name", "qwen3-vl-math-ocr",
+            "--space-only",
+            "--public",
+            "--execute",
+        ])
+
+    assert secret_token not in str(exc_info.value)
+    hw_calls = [kw for name, kw in state["calls"] if name == "request_space_hardware"]
+    assert hw_calls == [
+        {"repo_id": "linzialessandro/qwen3-vl-math-ocr", "hardware": "zero-a10g"}
+    ]
+    assert [kw for name, kw in state["calls"] if name == "update_repo_settings"] == []
+
+
+def test_space_only_incompatible_with_skip_space_and_rejects_paid_hardware():
+    with pytest.raises(SystemExit):
+        publish_hf.parse_args([
+            "--user", "linzialessandro",
+            "--name", "qwen3-vl-math-ocr",
+            "--space-only",
+            "--skip-space",
+        ])
+
+    for paid in ("t4-small", "a10g-small", "a100-large", "l4x1", "cpu-upgrade"):
+        with pytest.raises(ValueError, match="non-free Space hardware"):
+            publish_hf.build_plan(
+                user="linzialessandro",
+                name="qwen3-vl-math-ocr",
+                space_only=True,
+                space_hardware=paid,
+            )
 
