@@ -595,11 +595,11 @@ def test_space_only_dry_run_plans_only_space_and_zerogpu(capsys, monkeypatch):
     out = captured.out + captured.err
 
     assert "space repo" in out
-    assert "zero-a10g" in out
-    assert "create_repo linzialessandro/qwen3-vl-math-ocr (type=space, visibility=private, sdk=gradio, hardware=zero-a10g)" in out
+    assert "cpu-basic" in out
+    assert "create_repo linzialessandro/qwen3-vl-math-ocr (type=space, visibility=private, sdk=gradio, hardware=cpu-basic)" in out
     assert "verify_repo_files linzialessandro/qwen3-vl-math-ocr (type=space" in out
     assert "add_space_variable linzialessandro/qwen3-vl-math-ocr ADAPTER_REPO_ID=linzialessandro/qwen3-vl-math-ocr" in out
-    assert "request_space_hardware linzialessandro/qwen3-vl-math-ocr (hardware=zero-a10g)" in out
+    assert "request_space_hardware linzialessandro/qwen3-vl-math-ocr (hardware=cpu-basic)" in out
     assert "update_repo_settings linzialessandro/qwen3-vl-math-ocr (type=space, visibility=public)" in out
 
     # Must not plan adapter or GGUF repos/uploads
@@ -644,7 +644,7 @@ def test_space_only_public_execute_end_to_end(capsys, monkeypatch):
         "update_repo_settings",
     ]
 
-    # Only the Space repo is created, private first, with zero-a10g
+    # Only the Space repo is created, private first, with cpu-basic
     _, create_kw = calls[0]
     assert create_kw == {
         "repo_id": "linzialessandro/qwen3-vl-math-ocr",
@@ -652,7 +652,7 @@ def test_space_only_public_execute_end_to_end(capsys, monkeypatch):
         "private": True,
         "exist_ok": True,
         "space_sdk": "gradio",
-        "space_hardware": "zero-a10g",
+        "space_hardware": "cpu-basic",
     }
 
     # Only space/ is uploaded, with explicit allow list and __pycache__ ignored
@@ -672,11 +672,11 @@ def test_space_only_public_execute_end_to_end(capsys, monkeypatch):
         "value": "linzialessandro/qwen3-vl-math-ocr",
     }
 
-    # Hardware requested is zero-a10g only
+    # Hardware requested is cpu-basic only
     _, hw_kw = calls[4]
     assert hw_kw == {
         "repo_id": "linzialessandro/qwen3-vl-math-ocr",
-        "hardware": "zero-a10g",
+        "hardware": "cpu-basic",
     }
 
     # Flipped public only at the end
@@ -715,9 +715,22 @@ def test_space_only_payment_error_aborts_without_fallback_or_public_flip(monkeyp
     assert secret_token not in str(exc_info.value)
     hw_calls = [kw for name, kw in state["calls"] if name == "request_space_hardware"]
     assert hw_calls == [
-        {"repo_id": "linzialessandro/qwen3-vl-math-ocr", "hardware": "zero-a10g"}
+        {"repo_id": "linzialessandro/qwen3-vl-math-ocr", "hardware": "cpu-basic"}
     ]
     assert [kw for name, kw in state["calls"] if name == "update_repo_settings"] == []
+
+
+def test_space_only_accepts_zerogpu_hardware_when_requested(capsys):
+    rc = publish_hf.main([
+        "--user", "linzialessandro",
+        "--name", "qwen3-vl-math-ocr",
+        "--space-only",
+        "--hardware", "zero-a10g",
+    ])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "hardware=zero-a10g" in out
+    assert "t4-small" not in out
 
 
 def test_space_only_incompatible_with_skip_space_and_rejects_paid_hardware():

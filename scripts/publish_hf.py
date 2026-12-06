@@ -58,7 +58,7 @@ ALLOWED_EXTRA_REPO_FILES = [".gitattributes"]
 # huggingface_hub 2.6.0 SpaceHardware is a (str, Enum) whose ZERO_A10G value is
 # "zero-a10g"; both create_repo(space_hardware=...) and request_space_hardware(hardware=...)
 # accept the string directly. Only free-tier hardware is allowed; never request paid flavors.
-DEFAULT_SPACE_HARDWARE = "zero-a10g"
+DEFAULT_SPACE_HARDWARE = "cpu-basic"
 FREE_SPACE_HARDWARE = frozenset({"zero-a10g", "cpu-basic"})
 SPACE_EXPECTED_FILES = [
     "README.md",
@@ -697,7 +697,13 @@ def parse_args(argv=None):
     ap.add_argument("--revision", default="main")
     space_mode = ap.add_mutually_exclusive_group()
     space_mode.add_argument("--skip-space", action="store_true", help="Do not create or update the Gradio Space")
-    space_mode.add_argument("--space-only", action="store_true", help="Plan/publish only the Gradio Space (ZeroGPU)")
+    space_mode.add_argument("--space-only", action="store_true", help="Plan/publish only the Gradio Space")
+    ap.add_argument(
+        "--hardware",
+        default=DEFAULT_SPACE_HARDWARE,
+        choices=sorted(FREE_SPACE_HARDWARE),
+        help="Free Space hardware only (default: cpu-basic). ZeroGPU (zero-a10g) if the account is eligible.",
+    )
     ap.add_argument("--public", action="store_true", help="Create/update repos as public (gated on beating pix2tex)")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Print planned actions without publishing (default)")
@@ -731,6 +737,7 @@ def main(argv=None):
             public=a.public,
             require_paths=a.execute,
             space_only=True,
+            space_hardware=a.hardware,
         )
         if not a.execute:
             print(format_plan(plan))
@@ -789,6 +796,7 @@ def main(argv=None):
         public=a.public,
         require_paths=a.execute,
         skip_space=a.skip_space,
+        space_hardware=a.hardware,
     )
 
     if not a.execute:

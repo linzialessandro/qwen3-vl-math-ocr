@@ -20,7 +20,7 @@ def test_space_readme_has_hf_yaml_and_license():
     assert text.startswith("---\n")
     frontmatter = text.split("---", 2)[1]
     assert "sdk: gradio" in frontmatter
-    assert "suggested_hardware: zero-a10g" in frontmatter
+    assert "suggested_hardware: cpu-basic" in frontmatter
     assert "app_file: app.py" in frontmatter
     assert "license: cc-by-nc-sa-4.0" in frontmatter
     assert "Qwen/Qwen3-VL-2B-Instruct" in text

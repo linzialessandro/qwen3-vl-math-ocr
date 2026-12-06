@@ -6,7 +6,7 @@ colorTo: indigo
 sdk: gradio
 sdk_version: 5.23.0
 app_file: app.py
-suggested_hardware: zero-a10g
+suggested_hardware: cpu-basic
 license: cc-by-nc-sa-4.0
 ---
 
@@ -27,9 +27,10 @@ Set the following Space environment variables to configure the model:
 - `ADAPTER_REPO_ID` (optional, set to `linzialessandro/qwen3-vl-math-ocr`; if
   unset, the base model runs zero-shot)
 
-The inference handler uses `@spaces.GPU` (with a guarded `import spaces`
-fallback) so the Space runs on Hugging Face ZeroGPU (`zero-a10g`) as well as
-standard GPU or CPU runtimes (fp32 on CPU, slow).
+This Space runs on Hugging Face **CPU Basic** (free). Inference is slow
+(often tens of seconds per image). The app also supports ZeroGPU (`zero-a10g`)
+and CUDA when those are available: it uses `@spaces.GPU` with a guarded
+`import spaces` fallback, and fp32 on CPU.
 
 ## Bundled example images
 
