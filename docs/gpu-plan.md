@@ -198,61 +198,104 @@ command.
 ## v2 pilot
 
 The v2 pilot tests whether scaling to a 4B vision-language model with vision-tower
-adaptation and repaired environment targets clears the quality gate on a free
-Colab T4 (16 GB, fp16) within a 3.0 CU engineering budget. Everything below
-runs through `--preset pilot-4b` in `scripts/train.py`, `scripts/pilot_gate.py`,
-and the `pilot-smoke` / `pilot-train` / `pilot-eval` modes in `colab/session.sh`
+adaptation and repaired environment targets clears the quality gate within an
+approved **7.0 CU** hard cap. Everything below runs through `--preset pilot-4b`
+in `scripts/train.py`, `scripts/pilot_gate.py`, and the `pilot-smoke` /
+`pilot-train` / `pilot-mid-eval` / `pilot-eval` modes in `colab/session.sh`
 (tokenless flow, anonymous data pull).
+
+### GPU preference and hardware-aware preset
+
+When launching a Colab runtime, always prefer the best available AI Pro eligible
+GPU first and fall back on `FAILED_PRECONDITION` in this order (never request
+paid/on-demand billing):
+
+**`H100` → `A100` → `G4` → `L4` → `T4`**
+
+In practice H100/A100/G4/L4 are often refused and **T4 is the realistic default**,
+so all planning numbers below use T4 conservatively, while `--preset pilot-4b`
+adapts automatically at runtime to whichever GPU is assigned:
+
+| Hardware tier | Detection | Precision (`--precision auto`) | Batch × grad_accum (eff. 16) | `max_pixels` |
+|---|---|---|---:|---:|
+| Ampere+ (`L4`, `A100`, `H100`, `G4` if `cc >= 8`) | `cc >= 8` | `bf16` | `4 × 4` (estimate for 24 GB+ cards) | `512×512` (`262,144`, estimate) |
+| `T4` (default fallback) | `cc 7.5` | `fp16` | `2 × 8` (`1 × 16` with `--oom-fallback`) | `448×448` (`200,704`; `384×384` fallback) |
+
+Checkpoint and resume artifacts are **identical across GPUs**: PEFT writes
+float32 adapter weights under `checkpoint-<step>/` (no GPU name or precision
+lock in the directory name or `ckpt.json`), and `--precision auto` decides from
+the *current* device, so a run can start on a T4 and resume on an L4 (or the
+reverse).
 
 ### Spec
 
 | Item | Value |
 |---|---|
 | Base model | `Qwen/Qwen3-VL-4B-Instruct` (4.44B, Apache-2.0); preset default `unsloth/Qwen3-VL-4B-Instruct-unsloth-bnb-4bit` (verified at run time; override with `--model`) |
-| Method | Unsloth 4-bit QLoRA (`--unsloth --load-in-4bit`), `r=32`, `alpha=32`, vision tower + language model (`--finetune-vision`), gradient checkpointing `"unsloth"`, `fp16` on T4 (`bf16` only on compute capability `>= 8`) |
-| Batch & resolution | `batch_size=2`, `grad_accum=8` (effective batch 16); `max_pixels=448×448` (`200,704`) applied to both image resize and image processor |
-| Checkpointing | `--save-steps 40`, `--eval-steps 60`, `--save-every-minutes 10`, `--deadline-ts` capped at `<= 35 min` (free T4 runtimes vanish around ~40 min) |
+| Method | Unsloth 4-bit QLoRA (`--unsloth --load-in-4bit`), `r=32`, `alpha=32`, vision tower + language model (`--finetune-vision`), gradient checkpointing `"unsloth"`, `--precision auto` (`bf16` on `cc >= 8`, `fp16` on T4) |
+| Checkpointing & resume | `--save-steps 40`, `--eval-steps 60`, `--save-every-minutes 10`; deterministic data order (`load_mix` with stable sort + seed `3407`) and `ResumableSampler` continue at `global_step * effective_batch` on resume without repeating examples |
+| Session length (CU-clocked) | `min(35 minutes, remaining_cap_cu / measured_cu_per_hour)` passed as `--deadline-ts` (free T4 runtimes vanish around ~40 min). Take before/after ledger readings with `bash colab/bin/colab_usage.sh` (wraps `colab usage` without printing tokens, emails, or credential paths). Planning fallback rates when a reading is missing: T4 `1.5 CU/h`, L4 `2.33 CU/h` (estimates) |
 | Data slice | Deterministic stratified 16,000-example slice (`8,000` MathWriting human, `4,000` CROHME, `4,000` IM2LATEX; seed `3407`) with `--repair-targets` so environment names are trained unspaced (`\begin{matrix}`, not `\begin { m a t r i x }`); v1 data files on disk stay untouched |
 | Gate | MathWriting (n=250) normalized exact match `>= 48.5%` **and** raw compile rate `>= 99%` on all four test sets (n=250 each; v1 was 44.4% MathWriting EM and 95.2% raw compile on IM2LATEX/MathWriting) |
 
-### Throughput, step count, and compute budget
+### Throughput, step count, and 7.0 CU budget
 
-All throughput, step, and CU figures below are **estimate, to be measured in the
-first session** (the 30-step `--pilot-smoke` run):
+All throughput, step, and CU figures below are **planning estimates on T4 at
+1.3 ex/s, to be measured in session 1** — not a fixed step cap (a faster GPU
+such as an L4 may complete more steps within the same CU budget):
 
-| Item | Estimate (to be measured in the first session) |
+| Item | Estimate (to be measured in session 1) |
 |---|---|
-| Throughput | ~1.3 ex/s (~12.3 s/step at effective batch 16) |
+| T4 planning rate | `1.5 CU/h` (`35 min = 0.875 CU`, `25 min = 0.625 CU`; L4 fallback `2.33 CU/h`) |
+| Throughput (T4) | ~1.3 ex/s (~12.3 s/step at effective batch 16) |
 | Net training per 35-min session | ~25 min (~10 min setup, pip, anonymous data pull, model download, pack/transfer) |
 | Steps / examples per train session | ~122 steps (~1,950 examples) |
-| Total train sessions | 2 × 35 min = 1.75 CU (at 1.5 CU/h T4 planning rate) |
-| Eval session | 1 × 25 min = 0.625 CU (`pilot-eval` on 250 test images × 4 sources) |
-| **Total planned steps / examples** | **244 steps (~3,904 examples, ~24% of the 16k slice — not the full slice)** |
-| **Total planned CU** | **2.375 CU** (hard cap **3.0 CU**; running the 30-step smoke inside session 1 fits inside 2.375 CU, or ~0.40 CU if run standalone -> 2.775 CU) |
+| Train sessions | **6 × <=35 min** = `6 × 0.875 = 5.25 CU` (30-step smoke runs **inline in session 1**, adding 0 extra sessions) |
+| Mid-pilot quick eval (optional) | MathWriting n=100 at the **end of train session 3** inside the same 35-min runtime (0 extra CU session) |
+| Final eval session | **1 × ≈25 min** = `0.625 CU` (`pilot-eval` on 250 test images × 4 sources) |
+| **Total planned steps / examples** | **~732 steps** (`pilot_steps_for_throughput(1.3)` = 731; `6 × 122 = 732`), **~11,712 examples (~73% of the 16k slice — still not the full 16k)** |
+| **Total planned CU** | **`5.25 + 0.625 = 5.875 CU` <= `7.0 CU` hard cap** (1.125 CU headroom; do not plan a standalone smoke session) |
 
-`--max-steps` is derived from `pilot_steps_for_throughput(ex_per_sec)` (244 at
-the 1.3 ex/s estimate). Always run `pilot-smoke` (30 steps) first to measure
-actual `s/step` and peak VRAM before launching the full cosine schedule.
+`--max-steps` is derived from `pilot_steps_for_throughput(ex_per_sec)` (6
+sessions × 25 net min/session / 16 = 731 at 1.3 ex/s). Run the 30-step smoke
+inline at the start of session 1 to measure actual `ex/s` and peak VRAM without
+incurring a seventh GPU bill.
 
-### Risk and decision rules
+### Resuming across sessions
 
-- **Step-budget risk.** At the 1.3 ex/s estimate, two 35-minute sessions see only
-  ~244 steps (~3.9k examples), which may not plausibly reach the 48.5%
-  MathWriting EM gate (v1 2B reached 34.8% at 1,236 steps and 44.4% at 4,000
-  steps).
-- **Throughput scaling.** Measure real `ex/s` in the 30-step smoke and pass
-  `--measured-ex-per-sec <val>` (or `MEASURED_EX_PER_SEC=<val>` to
-  `colab/session.sh`) so `--max-steps` fits two sessions cleanly. If measured
-  throughput is `>= 2.0 ex/s` (`<= 8 s/step`), the same two sessions fit
-  `>= 375` steps (`>= 6,000` examples) within the same 2.375 CU.
-- **Slow-throughput fallback.** If measured throughput is `< 0.8 ex/s`
-  (`> 20 s/step`, `< 150` steps across two sessions), stop the 4B pilot and fall
-  back to `Qwen/Qwen3-VL-2B-Instruct` with `r=32`, `--finetune-vision`, and
-  `--repair-targets`.
-- **Hard cap.** Never exceed 3.0 CU for the pilot.
-- **Local gate check.** Pull predictions back and run
+To resume on a new runtime without repeating seen examples:
+
+```bash
+# 1. After uploading the previous checkpoint parts to /content/ckpt_in:
+CKPT_DIR=/content/ckpt-pilot bash colab/session.sh unpack
+# 2. Resume training (auto-loads newest checkpoint-* and starts at global_step * 16):
+REMAINING_CU=6.125 CU_PER_HOUR=1.5 bash colab/session.sh pilot-train
+```
+
+### Decision rules (7.0 CU hard cap)
+
+- **Session 1 throughput check (after inline smoke).** Measure real `ex/s` and
+  pass `--measured-ex-per-sec <val>` (or `MEASURED_EX_PER_SEC=<val>`). If
+  measured throughput is `>= 2.0 ex/s` (`<= 8 s/step`), later sessions fit more
+  steps within the same wall-clock and CU cap (`>= 1,125` steps across 6
+  sessions). If measured throughput is `< 0.8 ex/s` (`> 20 s/step`), stop the
+  4B pilot and fall back to `Qwen/Qwen3-VL-2B-Instruct` with `r=32`,
+  `--finetune-vision`, and `--repair-targets` — do not blow the 7.0 CU cap.
+- **Session 3 mid-pilot early-stop check (heuristic on n=100 MathWriting, noisy).**
+  At the end of train session 3 (inside the 35-min window before
+  `delete_runtime`), run `bash colab/session.sh pilot-mid-eval` (MathWriting
+  only, n=100; scores normalized EM and compile rate if `pdflatex` is present):
+  - **EM `< 45%`** (stuck near v1 44.4% with no upward trend): **stop early**
+    and do not spend train sessions 4–6.
+  - **EM `>= 47%`**: **continue** to sessions 4–6.
+  - **`45% <= EM < 47%`** (borderline): continue only if train/val loss is
+    still clearly improving; otherwise stop early.
+- **Final gate (unchanged).** Pull predictions back and run
   `python scripts/pilot_gate.py score <pred_dir>` on a machine with `pdflatex`
-  installed; the script refuses to report `PASS` if `pdflatex` is unavailable.
+  installed. Pass requires MathWriting n=250 normalized EM `>= 48.5%` **and**
+  raw compile rate `>= 99%` on all four test sets; `pilot_gate.py` refuses to
+  report `PASS` if `pdflatex` is unavailable.
+- **Hard cap.** Never exceed **7.0 CU** for the pilot.
 
 ### OOM fallback
 
