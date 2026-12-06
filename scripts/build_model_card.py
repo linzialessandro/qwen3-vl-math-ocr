@@ -4,7 +4,7 @@
     python scripts/build_model_card.py \
         --metrics results/v1/metrics.json \
         --baselines results/baselines.json \
-        --repo-id linzialessandro/qwen3-vl-2b-math-ocr \
+        --repo-id linzialessandro/qwen3-vl-math-ocr \
         --out dist/README.md
 
 Reads a fine-tuned ``metrics.json`` (with ``exact_match``, ``render_match``,
@@ -27,8 +27,10 @@ DEFAULT_LICENSE = "cc-by-nc-sa-4.0"
 DEFAULT_PIPELINE_TAG = "image-text-to-text"
 DEFAULT_TAGS = ("qwen3-vl", "lora", "math-ocr", "latex", "handwriting", "ocr")
 DEFAULT_ADAPTATION = (
-    "LoRA on language-model attention and MLP projections "
-    "(r=16, alpha=32, bf16, Unsloth/PEFT on Colab)."
+    "LoRA on the language-model attention and MLP projections (r=16, alpha=16, no dropout; Unsloth/PEFT). "
+    "4,000 steps at batch size 16 (8 x 2 accumulation), learning rate 2e-4 with cosine decay and 50 warmup steps, "
+    "about one pass over a 63.7k-example mix, seed 3407. Trained across several Colab sessions that resumed from "
+    "checkpoints: the first 1,236 steps in bf16 on an L4, the rest in fp16 on a T4."
 )
 
 REQUIRED_METRICS = ("exact_match", "render_match", "cer", "compile_rate")
@@ -249,7 +251,41 @@ def _render_evaluation_section(metrics, baselines, repo_id, metrics_link):
     lines.append(_row("Qwen3-VL-2B-Instruct (zero-shot)", baselines["qwen_zero_shot"]))
     lines.append(_row("pix2tex (zero-shot)", baselines["pix2tex"]))
     lines.append(_row(f"**{repo_id} (fine-tuned)**", metrics))
+    lines.extend(_render_evaluation_notes(metrics, baselines))
     return "\n".join(lines)
+
+
+def _n_range(source_map, sources):
+    ns = sorted({source_map[s]["n"] for s in sources if s in source_map and source_map[s].get("n") is not None})
+    return ", ".join(str(n) for n in ns) if ns else "unknown"
+
+
+def _render_evaluation_notes(metrics, baselines):
+    """How to read the tables: sample sizes and why the pix2tex rows look the way they do."""
+    sources = sorted(metrics)
+    ft_n = _n_range(metrics, sources)
+    base_n = _n_range(baselines["qwen_zero_shot"], sources)
+    p2t_n = _n_range(baselines["pix2tex"], sources)
+    lines = [
+        "",
+        "### How to read these numbers",
+        "",
+        f"- The fine-tuned model was scored on the first n={ft_n} test images of each set. "
+        f"The zero-shot Qwen3-VL-2B baseline used n={base_n} and pix2tex n={p2t_n}, "
+        "so the baselines are the noisier numbers: with 100 images a percentage is good to about "
+        "±10 points (95%), with 250 to about ±6.",
+        "- *Exact match* is on normalized LaTeX (`mathocr/normalize.py`), so a correct answer in another house "
+        "style counts as correct. *Render match* compares the rendered images of reference and prediction. "
+        "*Compile rate* is the share of raw outputs that pdflatex accepts; part of the gap to 100% is output "
+        "that spells an environment name letter by letter (`\\begin { m a t r i x }`), which "
+        "`mathocr.postprocess.repair` fixes and which render match already applies.",
+        "- pix2tex is trained on printed formulas only, so its 0% on the three handwritten sets is expected, "
+        "not a sign that the comparison is broken. The fair head-to-head is IM2LATEX-100K (printed), where the "
+        "fine-tuned model scores clearly higher than pix2tex.",
+        "- All test images come from the held-out test splits of the public sources; training rows whose "
+        "normalized formula appears in any test set were removed.",
+    ]
+    return lines
 
 
 def _render_how_to_use_section(repo_id, base_model, gguf_repo_id, revision):
@@ -306,7 +342,7 @@ def _render_citation_section(repo_id):
         "## Citation",
         "",
         "See the [dataset card](https://huggingface.co/datasets/linzialessandro/math-ocr-data)",
-        "and [linzialessandro/ml-learning](https://github.com/linzialessandro/ml-learning)",
+        "and [linzialessandro/qwen3-vl-math-ocr](https://github.com/linzialessandro/qwen3-vl-math-ocr)",
         "for BibTeX of the training sources. To cite this model:",
         "",
         "```bibtex",
@@ -390,7 +426,7 @@ def render_model_card(
             "LoRA adapter for handwritten and printed mathematical formula OCR to LaTeX, "
             f"fine-tuned from [`{base_model}`](https://huggingface.co/{base_model}). "
             "Code for the project: "
-            "[linzialessandro/ml-learning](https://github.com/linzialessandro/ml-learning).\n"
+            "[linzialessandro/qwen3-vl-math-ocr](https://github.com/linzialessandro/qwen3-vl-math-ocr).\n"
         ),
         body,
         count=1,
@@ -444,7 +480,7 @@ def parse_args(argv=None):
     ap.add_argument("--metrics", required=True, help="Path to fine-tuned metrics.json")
     ap.add_argument("--baselines", required=True, help="Path to baselines JSON (zero-shot Qwen3-VL-2B and pix2tex)")
     ap.add_argument("--out", required=True, help="Output path for rendered README.md")
-    ap.add_argument("--repo-id", default="linzialessandro/qwen3-vl-2b-math-ocr", help="HF model repo ID")
+    ap.add_argument("--repo-id", default="linzialessandro/qwen3-vl-math-ocr", help="HF model repo ID")
     ap.add_argument("--gguf-repo-id", default=None, help="HF GGUF repo ID (default: <repo-id>-GGUF)")
     ap.add_argument("--base-model", default=DEFAULT_BASE_MODEL)
     ap.add_argument("--dataset", default=DEFAULT_DATASET)

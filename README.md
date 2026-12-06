@@ -1,4 +1,4 @@
-# ml-learning
+# qwen3-vl-math-ocr
 
 A photo of handwritten math, back as LaTeX — a small open vision-language
 model, trained on public data with free Colab compute.
@@ -12,33 +12,41 @@ model, trained on public data with free Colab compute.
 
 <p align="center"><sub>Six held-out test images from <a href="https://huggingface.co/datasets/linzialessandro/math-ocr-data">linzialessandro/math-ocr-data</a>, with the gold LaTeX under each one. The strip is built by <code>scripts/make_hero.py</code>.</sub></p>
 
-The training set, the code, and (once the eval is in) the model card are
-public. Every number below comes from a script in this repository.
+The training set, the code, and the model card are public. Every number below comes from a script in this repository.
 
 ## Results
 
-Normalized exact match, **zero-shot**, 100 test images per source, CPU.
-With 100 images, a percentage is good to about ±10 points (95%).
+Normalized exact match / render match (rendered images of reference and
+prediction agree), %. The fine-tuned model is scored on the first 250 test
+images per source; the baselines on the first 100 (zero-shot, CPU), so the
+baseline rows are the noisier ones: a percentage is good to about ±10
+points with 100 images and ±6 with 250.
 
 | Model | MathWriting | CROHME 2019 | CROHME 2023 | IM2LATEX-100K |
 |---|---:|---:|---:|---:|
-| [Qwen3-VL-2B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct) (zero-shot) | 32% | 53% | 55% | 52% |
-| [pix2tex](https://github.com/lukas-blecher/LaTeX-OCR) (zero-shot) | 0% | 0% | 0% | 49% |
-| Fine-tuned Qwen3-VL-2B (v1) | coming | coming | coming | coming |
+| [pix2tex](https://github.com/lukas-blecher/LaTeX-OCR) (zero-shot, n=100) | 0 / 0 | 0 / 0 | 0 / 0 | 49 / 51 |
+| [Qwen3-VL-2B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct) (zero-shot, n=100) | 32 / 32 | 53 / 55 | 55 / 55 | 52 / 54 |
+| Fine-tuned, step 1,236 of 4,000 (n=250) | 34.8 / 34.8 | 63.6 / 64.4 | 59.2 / 59.2 | 73.2 / 75.6 |
+| **Fine-tuned v1, step 4,000 (n=250)** | **44.4 / 44.4** | **64.8 / 66.0** | **62.0 / 62.0** | **78.0 / 81.2** |
 
 MathWriting and CROHME are handwritten; IM2LATEX-100K is printed. pix2tex
-was trained on printed formulas only, so the handwriting zeros are expected.
-The base 2B model already reads handwriting reasonably; a fine-tune should
-cut look-alike-symbol errors (`\rho`/`p`, `\Delta`/`\triangle`) and the
-occasional runaway output. CER, BLEU-4, compile rate, and seconds per image
-are in [`results/`](results/). Reproduce with `bash run_baseline.sh` after
-the quickstart.
+was trained on printed formulas only, so its zeros on the handwritten sets
+are expected, and IM2LATEX (78.0 against 49.0) is the fair head-to-head.
+Character error rate for v1 is 0.142 on MathWriting, 0.070 on CROHME 2019,
+0.083 on CROHME 2023 and 0.023 on IM2LATEX. About 95% of raw outputs
+compile on MathWriting and IM2LATEX (99.6–100% on CROHME); most of the rest
+spell an environment name letter by letter (`\begin { m a t r i x }`),
+which `mathocr/postprocess.py` repairs and render match already applies.
+Full metrics: [`results/finetuned_final/metrics.json`](results/finetuned_final/metrics.json);
+baselines: [`results/baselines.json`](results/baselines.json). Reproduce
+the baselines with `bash run_baseline.sh` after the quickstart.
 
-v1 LoRA training on Colab is in progress. Session 1 reached 1,236 of 4,000
-steps on an L4; mid-training metrics on 250 images per source are in
-[`results/finetuned_step1236_l4/`](results/finetuned_step1236_l4/). This
-table will be updated with the official fine-tuned v1 numbers when the
-held-out eval is done — no placeholders are filled in ahead of that.
+The v1 model is a LoRA adapter on Qwen3-VL-2B-Instruct (4,000 steps at
+batch size 16, about one pass over the 63.7k-example mix), published as
+[`linzialessandro/qwen3-vl-math-ocr`](https://huggingface.co/linzialessandro/qwen3-vl-math-ocr)
+with Q4_K_M and Q8_0 GGUF builds in
+[`linzialessandro/qwen3-vl-math-ocr-GGUF`](https://huggingface.co/linzialessandro/qwen3-vl-math-ocr-GGUF)
+(CC BY-NC-SA 4.0).
 
 ## Quickstart (CPU)
 
@@ -63,9 +71,9 @@ python scripts/hub_data.py pull --dir data/full --repo linzialessandro/math-ocr-
 ## How it works
 
 - **Model.** [Qwen3-VL-2B-Instruct](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct)
-  (2.1B, Apache-2.0), fine-tuned with LoRA (Unsloth on Colab). Official GGUF
-  + mmproj weights exist for the base model; a Mac / llama.cpp export is
-  planned after the merge.
+  (2.1B, Apache-2.0), fine-tuned with LoRA (Unsloth on Colab). The merged model is exported to GGUF
+  (Q4_K_M, Q8_0) plus the vision projector for llama.cpp and LM Studio
+  (`scripts/export_gguf.py`).
 - **Data.** 63,700 training images from MathWriting, CROHME, and
   IM2LATEX-100K, plus 23,448 val and 17,930 test. Prepared by
   `scripts/prepare_data.py`, hosted at
@@ -116,10 +124,10 @@ sources (and this repository if useful):
 
 ```bibtex
 @misc{linzi2026mllearning,
-  title        = {ml-learning: handwritten math to LaTeX},
+  title        = {qwen3-vl-math-ocr: handwritten math to LaTeX},
   author       = {Linzi, Alessandro},
   year         = {2026},
-  howpublished = {\url{https://github.com/linzialessandro/ml-learning}}
+  howpublished = {\url{https://github.com/linzialessandro/qwen3-vl-math-ocr}}
 }
 
 @inproceedings{gervais2025mathwriting,

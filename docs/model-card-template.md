@@ -35,12 +35,12 @@ datasets:
 
 Copy this file to the Hugging Face model repo after the v1 eval, fill in
 the blanks, and do not invent numbers. Code for the project:
-[linzialessandro/ml-learning](https://github.com/linzialessandro/ml-learning).
+[linzialessandro/qwen3-vl-math-ocr](https://github.com/linzialessandro/qwen3-vl-math-ocr).
 
 ## Model details
 
 - **Base model:** [`Qwen/Qwen3-VL-2B-Instruct`](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct) (Apache-2.0, 2.1B)
-- **Adaptation:** LoRA on the language-model attention and MLP projections (Unsloth, Colab). *Fill in: rank, alpha, target modules, steps, batch size, learning rate, schedule, max length, checkpoint.*
+- **Adaptation:** *Fill in: rank, alpha, target modules, steps, batch size, learning rate, schedule, max length, checkpoint.*
 - **Input:** an image of a handwritten or printed mathematical formula.
 - **Output:** LaTeX, in the project's normalized form (`mathocr/normalize.py`).
 - **Intended use:** non-commercial research and personal use: transcribe a cropped formula to LaTeX. Not a general document OCR system, not a homework solver, not for student or exam work.
@@ -81,7 +81,9 @@ command if a quantized build is published. Name the exact revision.*
   a drop on camera shots.
 - Single cropped formulas, not full pages (page-level work is later).
 - Exact match underestimates visually equivalent LaTeX.
-- May still confuse look-alike symbols.
+- May still confuse look-alike symbols; about 44% exact match on MathWriting handwriting (the hardest set) means roughly half of such formulas need a manual check.
+- Raw output can spell environment names letter by letter (`\\begin { m a t r i x }`); apply `mathocr.postprocess.repair` before compiling.
+- Evaluated on 250 images per set only; the baselines use 100.
 
 ## License
 
@@ -93,6 +95,6 @@ Apache-2.0.
 ## Citation
 
 See the [dataset card](https://huggingface.co/datasets/linzialessandro/math-ocr-data)
-and [linzialessandro/ml-learning](https://github.com/linzialessandro/ml-learning)
+and [linzialessandro/qwen3-vl-math-ocr](https://github.com/linzialessandro/qwen3-vl-math-ocr)
 for BibTeX of the sources. Add this model's own citation once it is
 published.

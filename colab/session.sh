@@ -16,10 +16,10 @@
 set -euo pipefail
 MODE=${1:-train}
 DATA_REPO=${DATA_REPO:-linzialessandro/math-ocr-data}
-BRANCH=${BRANCH:-learning/math-ocr-02}   # until the PR is merged
+BRANCH=${BRANCH:-main}
 cd /content
-[ -d ml-learning ] || git clone -q --branch "$BRANCH" https://github.com/linzialessandro/ml-learning
-cd ml-learning
+[ -d qwen3-vl-math-ocr ] || git clone -q --branch "$BRANCH" https://github.com/linzialessandro/qwen3-vl-math-ocr
+cd qwen3-vl-math-ocr
 if [ ! -f /content/.installed ]; then
   pip install -q -r requirements-gpu.txt > /content/pip.log 2>&1 && touch /content/.installed
 fi

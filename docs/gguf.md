@@ -45,9 +45,9 @@ python scripts/export_gguf.py \
 
 This writes:
 
-- `export/gguf/qwen3-vl-2b-math-ocr-Q4_K_M.gguf`
-- `export/gguf/qwen3-vl-2b-math-ocr-Q8_0.gguf`
-- `export/gguf/qwen3-vl-2b-math-ocr-mmproj-f16.gguf`
+- `export/gguf/qwen3-vl-math-ocr-Q4_K_M.gguf`
+- `export/gguf/qwen3-vl-math-ocr-Q8_0.gguf`
+- `export/gguf/qwen3-vl-math-ocr-mmproj-f16.gguf`
 
 By default the intermediate F16 language GGUF is removed once quantization
 succeeds; pass `--keep-f16` to retain it. If you already merged the adapter
@@ -61,24 +61,38 @@ both the language GGUF and the `mmproj` file:
 
 ```bash
 llama-mtmd-cli \
-  -m qwen3-vl-2b-math-ocr-Q4_K_M.gguf \
-  --mmproj qwen3-vl-2b-math-ocr-mmproj-f16.gguf \
+  -m qwen3-vl-math-ocr-Q4_K_M.gguf \
+  --mmproj qwen3-vl-math-ocr-mmproj-f16.gguf \
+  -c 4096 \
+  --image-max-tokens 1024 \
   --image formula.png \
   --temp 0 \
   -p "Transcribe the mathematical formula in this image into LaTeX. Output only the LaTeX code, without \$ signs or any explanation."
 ```
 
+Pass `-c 4096 --image-max-tokens 1024` because `llama-mtmd-cli` otherwise
+allocates the model's full default context window and can be OOM-killed
+(exit 137 with no output).
+
 Use `Q8_0` instead of `Q4_K_M` if you want minimal quantization loss; both fit
 easily in unified memory on any Apple Silicon Mac. For an OpenAI-compatible
-local server, swap `llama-mtmd-cli` for `llama-server` with the same `-m` and
-`--mmproj` flags.
+local server, swap `llama-mtmd-cli` for `llama-server` with the same `-m`,
+`--mmproj`, `-c 4096`, and `--image-max-tokens 1024` flags.
+
+### GGUF checks
+
+Both `Q4_K_M` and `Q8_0` were smoke-tested with `llama-mtmd-cli` using the
+flags above on four held-out test images (one each from CROHME 2019, CROHME
+2023, IM2LATEX-100K, and MathWriting). Both produced valid LaTeX on all four
+images, matching the reference exactly on CROHME 2023 and IM2LATEX-100K and
+differing by one symbol on CROHME 2019 and MathWriting.
 
 ## Running on a Mac with LM Studio
 
 1. Update LM Studio to a recent release whose bundled `llama.cpp` runtime
    supports Qwen3-VL vision projectors.
-2. Place the language GGUF (`qwen3-vl-2b-math-ocr-Q4_K_M.gguf` or `Q8_0`) and
-   the `qwen3-vl-2b-math-ocr-mmproj-f16.gguf` file in the same folder under your
+2. Place the language GGUF (`qwen3-vl-math-ocr-Q4_K_M.gguf` or `Q8_0`) and
+   the `qwen3-vl-math-ocr-mmproj-f16.gguf` file in the same folder under your
    LM Studio models directory (or import the folder as a local model).
 3. Load the model in LM Studio and confirm the vision / image-input badge is
    active (this indicates the `mmproj` file was picked up).

@@ -5,7 +5,7 @@ Dry-run by default (prints every planned action without touching the network):
 
     python scripts/publish_hf.py \
         --user linzialessandro \
-        --name qwen3-vl-2b-math-ocr \
+        --name qwen3-vl-math-ocr \
         --adapter-dir ckpt/adapter \
         --gguf-dir export/gguf \
         --metrics results/v1/metrics.json \
@@ -33,6 +33,17 @@ import build_model_card  # noqa: E402
 DEFAULT_SPACE_DIR = os.path.join(ROOT, "space")
 DEFAULT_TEMPLATE = build_model_card.DEFAULT_TEMPLATE
 DEFAULT_BASE_MODEL = build_model_card.DEFAULT_BASE_MODEL
+
+ADAPTER_IGNORE_PATTERNS = [
+    "*.bin",
+    "*.pt",
+    "*.pth",
+    "*.pkl",
+    "*.pickle",
+    "README.md",
+    "SHA256SUMS",
+]
+SPACE_IGNORE_PATTERNS = ["__pycache__", "*.pyc"]
 
 
 class PublicGateError(ValueError):
@@ -166,6 +177,7 @@ def build_plan(
     base_model=DEFAULT_BASE_MODEL,
     public=False,
     require_paths=False,
+    skip_space=False,
 ):
     """Build the ordered release plan without touching the network or reading HF_TOKEN."""
     adapter_repo = f"{user}/{name}"
@@ -176,7 +188,7 @@ def build_plan(
     if require_paths:
         if not os.path.isdir(adapter_dir):
             raise FileNotFoundError(f"Adapter directory does not exist: {adapter_dir}")
-        if not os.path.isdir(space_dir):
+        if not skip_space and not os.path.isdir(space_dir):
             raise FileNotFoundError(f"Space directory does not exist: {space_dir}")
 
     gguf_files = collect_gguf_files(gguf_dir, require_exists=require_paths)
@@ -193,6 +205,7 @@ def build_plan(
             "repo_id": adapter_repo,
             "repo_type": "model",
             "folder_path": adapter_dir,
+            "ignore_patterns": list(ADAPTER_IGNORE_PATTERNS),
         },
         {
             "action": "upload_file",
@@ -235,6 +248,10 @@ def build_plan(
             "path_in_repo": "README.md",
             "source": "rendered-gguf-card",
         },
+    ])
+
+    if not skip_space:
+        actions.extend([
         {
             "action": "create_repo",
             "repo_id": space_repo,
@@ -247,6 +264,7 @@ def build_plan(
             "repo_id": space_repo,
             "repo_type": "space",
             "folder_path": space_dir,
+            "ignore_patterns": list(SPACE_IGNORE_PATTERNS),
         },
         {
             "action": "add_space_variable",
@@ -256,7 +274,7 @@ def build_plan(
         },
     ])
 
-    if base_model != DEFAULT_BASE_MODEL:
+    if base_model != DEFAULT_BASE_MODEL and not skip_space:
         actions.append({
             "action": "add_space_variable",
             "repo_id": space_repo,
@@ -281,9 +299,10 @@ def format_plan(plan):
         f"Release plan ({visibility}, dry-run; pass --execute to publish):",
         f"  adapter repo : {plan['adapter_repo']} (model, {visibility})",
         f"  gguf repo    : {plan['gguf_repo']} (model, {visibility})",
-        f"  space repo   : {plan['space_repo']} (space/gradio, {visibility})",
         "Planned actions:",
     ]
+    if any(a.get("repo_type") == "space" for a in plan["actions"]):
+        lines.insert(3, f"  space repo   : {plan['space_repo']} (space/gradio, {visibility})")
     for idx, step in enumerate(plan["actions"], start=1):
         kind = step["action"]
         if kind == "create_repo":
@@ -346,7 +365,12 @@ def execute_plan(plan, *, model_card_text, gguf_card_text, token, api=None):
                     flush=True,
                 )
             elif kind == "upload_folder":
-                ignore = ["__pycache__", "*.pyc"] if step["repo_type"] == "space" else None
+                ignore = step.get("ignore_patterns")
+                if ignore is None:
+                    if step["repo_type"] == "space":
+                        ignore = list(SPACE_IGNORE_PATTERNS)
+                    elif step["repo_type"] == "model":
+                        ignore = list(ADAPTER_IGNORE_PATTERNS)
                 kwargs = {
                     "folder_path": step["folder_path"],
                     "repo_id": step["repo_id"],
@@ -403,6 +427,7 @@ def parse_args(argv=None):
     ap.add_argument("--model-card", default=None, help="Optional pre-rendered README.md path")
     ap.add_argument("--base-model", default=DEFAULT_BASE_MODEL)
     ap.add_argument("--revision", default="main")
+    ap.add_argument("--skip-space", action="store_true", help="Do not create or update the Gradio Space")
     ap.add_argument("--public", action="store_true", help="Create/update repos as public (gated on beating pix2tex)")
     mode = ap.add_mutually_exclusive_group()
     mode.add_argument("--dry-run", action="store_true", help="Print planned actions without publishing (default)")
@@ -458,6 +483,7 @@ def main(argv=None):
         base_model=a.base_model,
         public=a.public,
         require_paths=a.execute,
+        skip_space=a.skip_space,
     )
 
     if not a.execute:

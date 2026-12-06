@@ -64,8 +64,8 @@ def test_render_model_card_yaml_and_tables():
         template_text,
         SAMPLE_METRICS,
         SAMPLE_BASELINES,
-        repo_id="linzialessandro/qwen3-vl-2b-math-ocr",
-        gguf_repo_id="linzialessandro/qwen3-vl-2b-math-ocr-GGUF",
+        repo_id="linzialessandro/qwen3-vl-math-ocr",
+        gguf_repo_id="linzialessandro/qwen3-vl-math-ocr-GGUF",
     )
 
     assert rendered.startswith("---\n")
@@ -77,7 +77,7 @@ def test_render_model_card_yaml_and_tables():
     for tag in ("qwen3-vl", "lora", "math-ocr", "latex", "handwriting", "ocr"):
         assert f"  - {tag}" in frontmatter
     assert "model-index:" in frontmatter
-    assert "name: linzialessandro/qwen3-vl-2b-math-ocr" in frontmatter
+    assert "name: linzialessandro/qwen3-vl-math-ocr" in frontmatter
 
     # Fine-tuned metrics and baseline comparison appear in body
     assert "| MathWriting | 500 | 54.0% | 66.0% | 0.112 | 98.8% |" in rendered
@@ -85,7 +85,7 @@ def test_render_model_card_yaml_and_tables():
     assert "Qwen3-VL-2B-Instruct (zero-shot)" in rendered
     assert "pix2tex (zero-shot)" in rendered
     assert "49.0%" in rendered
-    assert "linzialessandro/qwen3-vl-2b-math-ocr-GGUF" in rendered
+    assert "linzialessandro/qwen3-vl-math-ocr-GGUF" in rendered
     assert bmc.find_unfilled_placeholders(rendered) == []
 
 
@@ -112,7 +112,7 @@ def test_render_fails_loudly_when_placeholder_remains(injected):
             bad_template,
             SAMPLE_METRICS,
             SAMPLE_BASELINES,
-            repo_id="linzialessandro/qwen3-vl-2b-math-ocr",
+            repo_id="linzialessandro/qwen3-vl-math-ocr",
         )
 
 
@@ -124,7 +124,7 @@ def test_validation_rejects_missing_metrics_or_baselines():
             template_text,
             incomplete,
             SAMPLE_BASELINES,
-            repo_id="linzialessandro/qwen3-vl-2b-math-ocr",
+            repo_id="linzialessandro/qwen3-vl-math-ocr",
         )
 
     missing_pix2tex = {"qwen3_vl_2b_zero_shot": SAMPLE_BASELINES["qwen3_vl_2b_zero_shot"]}
@@ -133,7 +133,7 @@ def test_validation_rejects_missing_metrics_or_baselines():
             template_text,
             SAMPLE_METRICS,
             missing_pix2tex,
-            repo_id="linzialessandro/qwen3-vl-2b-math-ocr",
+            repo_id="linzialessandro/qwen3-vl-math-ocr",
         )
 
 
@@ -154,7 +154,7 @@ def test_cli_writes_rendered_readme(tmp_path):
             "--baselines",
             str(baselines_path),
             "--repo-id",
-            "linzialessandro/qwen3-vl-2b-math-ocr",
+            "linzialessandro/qwen3-vl-math-ocr",
             "--out",
             str(out_path),
         ],
