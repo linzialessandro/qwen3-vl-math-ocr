@@ -63,15 +63,29 @@ both the language GGUF and the `mmproj` file:
 llama-mtmd-cli \
   -m qwen3-vl-math-ocr-Q4_K_M.gguf \
   --mmproj qwen3-vl-math-ocr-mmproj-f16.gguf \
+  -c 4096 \
+  --image-max-tokens 1024 \
   --image formula.png \
   --temp 0 \
   -p "Transcribe the mathematical formula in this image into LaTeX. Output only the LaTeX code, without \$ signs or any explanation."
 ```
 
+Pass `-c 4096 --image-max-tokens 1024` because `llama-mtmd-cli` otherwise
+allocates the model's full default context window and can be OOM-killed
+(exit 137 with no output).
+
 Use `Q8_0` instead of `Q4_K_M` if you want minimal quantization loss; both fit
 easily in unified memory on any Apple Silicon Mac. For an OpenAI-compatible
-local server, swap `llama-mtmd-cli` for `llama-server` with the same `-m` and
-`--mmproj` flags.
+local server, swap `llama-mtmd-cli` for `llama-server` with the same `-m`,
+`--mmproj`, `-c 4096`, and `--image-max-tokens 1024` flags.
+
+### GGUF checks
+
+Both `Q4_K_M` and `Q8_0` were smoke-tested with `llama-mtmd-cli` using the
+flags above on four held-out test images (one each from CROHME 2019, CROHME
+2023, IM2LATEX-100K, and MathWriting). Both produced valid LaTeX on all four
+images, matching the reference exactly on CROHME 2023 and IM2LATEX-100K and
+differing by one symbol on CROHME 2019 and MathWriting.
 
 ## Running on a Mac with LM Studio
 
