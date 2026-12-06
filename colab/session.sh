@@ -8,6 +8,9 @@
 #   bash colab/session.sh smoke                      # 30 steps: s/step, memory
 #   bash colab/session.sh train                      # background; resumes from /content/ckpt
 #   bash colab/session.sh eval                       # predictions on the test sets
+#   bash colab/session.sh pilot-smoke                # v2 pilot 4B QLoRA 30-step smoke
+#   bash colab/session.sh pilot-train                # v2 pilot 4B QLoRA (--preset pilot-4b)
+#   bash colab/session.sh pilot-eval                 # v2 pilot 4B eval on n=250 per source (alias: eval-pilot)
 #   bash colab/session.sh pack                       # newest checkpoint -> /content/ckpt_pack
 #   bash colab/session.sh unpack                     # /content/ckpt_in (uploaded parts) -> /content/ckpt
 #
@@ -49,6 +52,36 @@ case "$MODE" in
       --limit "${EVAL_LIMIT:-1000}" --batch-size "${EVAL_BATCH:-16}" ${ADAPTER:+--adapter $ADAPTER} \
       > /content/eval.log 2>&1 &
     echo "EVAL_STARTED pid $!" ;;
+  pilot-smoke)
+    python scripts/hub_data.py pull --dir /content/data --repo "$DATA_REPO" --only $TRAIN_TARS
+    python scripts/train.py --data /content/data --out /content/ckpt-pilot-smoke \
+      --preset pilot-4b --pilot-smoke \
+      ${PILOT_MODEL:+--model "$PILOT_MODEL"} \
+      ${OOM_FALLBACK:+--oom-fallback} \
+      > /content/pilot_smoke.log 2>&1
+    tail -n 3 /content/pilot_smoke.log; head -n 20 /content/ckpt-pilot-smoke/train_metrics.json ;;
+  pilot-train)
+    python scripts/hub_data.py pull --dir /content/data --repo "$DATA_REPO" --only $TRAIN_TARS
+    nohup python scripts/train.py --data /content/data --out "${PILOT_OUT:-/content/ckpt-pilot}" \
+      --preset pilot-4b $HUB \
+      --deadline-ts "${DEADLINE_TS:?set DEADLINE_TS}" \
+      ${PILOT_MODEL:+--model "$PILOT_MODEL"} \
+      ${PILOT_MAX_STEPS:+--max-steps "$PILOT_MAX_STEPS"} \
+      ${MEASURED_EX_PER_SEC:+--measured-ex-per-sec "$MEASURED_EX_PER_SEC"} \
+      ${OOM_FALLBACK:+--oom-fallback} \
+      > /content/pilot_train.log 2>&1 &
+    echo "PILOT_TRAIN_STARTED pid $!" ;;
+  pilot-eval|eval-pilot)
+    python scripts/hub_data.py pull --dir /content/data --repo "$DATA_REPO" --only $TEST_TARS
+    ADAPTER=${ADAPTER:-}
+    nohup python scripts/pilot_gate.py predict --data /content/data \
+      --out "${PRED_OUT:-/content/pred-pilot}" \
+      --limit "${EVAL_LIMIT:-250}" --batch-size "${EVAL_BATCH:-8}" \
+      ${ADAPTER:+--adapter "$ADAPTER"} \
+      ${PILOT_MODEL:+--model "$PILOT_MODEL"} \
+      ${OOM_FALLBACK:+--oom-fallback} \
+      > /content/pilot_eval.log 2>&1 &
+    echo "PILOT_EVAL_STARTED pid $!" ;;
   pack)   python colab/ckpt_pack.py pack ;;
   unpack) python colab/ckpt_pack.py unpack ;;
 esac
