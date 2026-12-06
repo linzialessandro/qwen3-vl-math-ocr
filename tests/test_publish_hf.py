@@ -1,4 +1,6 @@
 """Offline unit tests for scripts/publish_hf.py (no GPU, no network, mocked HF Hub)."""
+import fnmatch
+import io
 import json
 import os
 import subprocess
@@ -59,10 +61,25 @@ BASELINES = {
 }
 
 
+EXPECTED_ADAPTER_FILES = [
+    "adapter_config.json",
+    "adapter_model.safetensors",
+    "chat_template.jinja",
+    "processor_config.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+]
+
+
 def _make_release_fixture(tmp_path, metrics=None):
     adapter_dir = tmp_path / "adapter"
     adapter_dir.mkdir()
     (adapter_dir / "adapter_config.json").write_text("{}", encoding="utf-8")
+    (adapter_dir / "adapter_model.safetensors").write_bytes(b"safe-weights")
+    (adapter_dir / "chat_template.jinja").write_text("{{ messages }}", encoding="utf-8")
+    (adapter_dir / "processor_config.json").write_text("{}", encoding="utf-8")
+    (adapter_dir / "tokenizer.json").write_text("{}", encoding="utf-8")
+    (adapter_dir / "tokenizer_config.json").write_text("{}", encoding="utf-8")
 
     gguf_dir = tmp_path / "gguf"
     gguf_dir.mkdir()
@@ -77,6 +94,67 @@ def _make_release_fixture(tmp_path, metrics=None):
     baselines_path.write_text(json.dumps(BASELINES), encoding="utf-8")
 
     return adapter_dir, gguf_dir, metrics_path, baselines_path
+
+
+def _make_fake_hf_api(*, extra_remote_files=None):
+    """Build a FakeHfApi class and shared state for offline publish tests."""
+    state = {
+        "init_tokens": [],
+        "calls": [],
+        "repo_files": {},
+        "uploaded_texts": {},
+    }
+    extra_remote_files = extra_remote_files or {}
+
+    class FakeHfApi:
+        def __init__(self, token=None):
+            state["init_tokens"].append(token)
+
+        def create_repo(self, **kwargs):
+            state["calls"].append(("create_repo", kwargs))
+            key = (kwargs["repo_id"], kwargs["repo_type"])
+            state["repo_files"].setdefault(key, set())
+
+        def upload_folder(self, **kwargs):
+            state["calls"].append(("upload_folder", kwargs))
+            key = (kwargs["repo_id"], kwargs["repo_type"])
+            bucket = state["repo_files"].setdefault(key, set())
+            allow = kwargs.get("allow_patterns")
+            ignore = kwargs.get("ignore_patterns")
+            for fname in sorted(os.listdir(kwargs["folder_path"])):
+                full = os.path.join(kwargs["folder_path"], fname)
+                if not os.path.isfile(full):
+                    continue
+                if allow is not None and not any(fnmatch.fnmatch(fname, p) for p in allow):
+                    continue
+                if ignore is not None and any(fnmatch.fnmatch(fname, p) for p in ignore):
+                    continue
+                bucket.add(fname)
+
+        def upload_file(self, **kwargs):
+            state["calls"].append(("upload_file", kwargs))
+            key = (kwargs["repo_id"], kwargs["repo_type"])
+            state["repo_files"].setdefault(key, set()).add(kwargs["path_in_repo"])
+            payload = kwargs.get("path_or_fileobj")
+            if isinstance(payload, io.BytesIO):
+                state["uploaded_texts"][(kwargs["repo_id"], kwargs["path_in_repo"])] = (
+                    payload.getvalue().decode("utf-8")
+                )
+
+        def list_repo_files(self, **kwargs):
+            state["calls"].append(("list_repo_files", kwargs))
+            key = (kwargs["repo_id"], kwargs["repo_type"])
+            files = set(state["repo_files"].get(key, set()))
+            files |= set(extra_remote_files.get(kwargs["repo_id"], ()))
+            return sorted(files)
+
+        def update_repo_settings(self, **kwargs):
+            state["calls"].append(("update_repo_settings", kwargs))
+
+        def add_space_variable(self, **kwargs):
+            state["calls"].append(("add_space_variable", kwargs))
+
+    return FakeHfApi, state
 
 
 def test_dry_run_is_default_and_prints_all_planned_actions(tmp_path, capsys, monkeypatch):
@@ -103,7 +181,34 @@ def test_dry_run_is_default_and_prints_all_planned_actions(tmp_path, capsys, mon
     assert "qwen3-vl-math-ocr-mmproj-f16.gguf" in out
     assert "ADAPTER_REPO_ID=linzialessandro/qwen3-vl-math-ocr" in out
     assert "space" in out
+    assert "allow_patterns" in out
+    assert "verify_repo_files" in out
+    assert "update_repo_settings" not in out
     assert secret_token not in out
+
+
+def test_dry_run_public_prints_private_first_verify_then_flip(tmp_path, capsys):
+    adapter_dir, gguf_dir, metrics_path, baselines_path = _make_release_fixture(tmp_path)
+    rc = publish_hf.main([
+        "--user", "linzialessandro",
+        "--name", "qwen3-vl-math-ocr",
+        "--adapter-dir", str(adapter_dir),
+        "--gguf-dir", str(gguf_dir),
+        "--metrics", str(metrics_path),
+        "--baselines", str(baselines_path),
+        "--public",
+        "--skip-space",
+    ])
+    assert rc == 0
+    out = capsys.readouterr().out
+    assert "allow_patterns" in out
+    assert "verify_repo_files" in out
+    assert "update_repo_settings" in out
+    assert "create_repo linzialessandro/qwen3-vl-math-ocr (type=model, visibility=private)" in out
+    assert "create_repo linzialessandro/qwen3-vl-math-ocr-GGUF (type=model, visibility=private)" in out
+    assert "update_repo_settings linzialessandro/qwen3-vl-math-ocr (type=model, visibility=public)" in out
+    assert "update_repo_settings linzialessandro/qwen3-vl-math-ocr-GGUF (type=model, visibility=public)" in out
+    assert out.index("verify_repo_files") < out.index("update_repo_settings")
 
 
 def test_public_gate_refuses_when_pix2tex_not_beaten_on_every_test_set(tmp_path):
@@ -145,27 +250,10 @@ def test_execute_calls_hf_api_private_by_default_and_never_leaks_token(tmp_path,
     secret_token = "hf_VERY_SECRET_EXECUTE_TOKEN_98765"
     monkeypatch.setenv("HF_TOKEN", secret_token)
 
-    calls = []
-    init_tokens = []
-
-    class FakeHfApi:
-        def __init__(self, token=None):
-            init_tokens.append(token)
-
-        def create_repo(self, **kwargs):
-            calls.append(("create_repo", kwargs))
-
-        def upload_folder(self, **kwargs):
-            calls.append(("upload_folder", kwargs))
-
-        def upload_file(self, **kwargs):
-            calls.append(("upload_file", kwargs))
-
-        def add_space_variable(self, **kwargs):
-            calls.append(("add_space_variable", kwargs))
-
-    fake_hub = types.SimpleNamespace(HfApi=FakeHfApi)
-    monkeypatch.setitem(sys.modules, "huggingface_hub", fake_hub)
+    FakeHfApi, state = _make_fake_hf_api(
+        extra_remote_files={"linzialessandro/qwen3-vl-math-ocr": [".gitattributes"]}
+    )
+    monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(HfApi=FakeHfApi))
 
     rc = publish_hf.main([
         "--user", "linzialessandro",
@@ -177,12 +265,13 @@ def test_execute_calls_hf_api_private_by_default_and_never_leaks_token(tmp_path,
         "--execute",
     ])
     assert rc == 0
-    assert init_tokens == [secret_token]
+    assert state["init_tokens"] == [secret_token]
 
     captured = capsys.readouterr()
     combined = captured.out + captured.err
     assert secret_token not in combined
 
+    calls = state["calls"]
     created = [kw for name, kw in calls if name == "create_repo"]
     assert len(created) == 3
     assert all(c["private"] is True for c in created)
@@ -193,6 +282,9 @@ def test_execute_calls_hf_api_private_by_default_and_never_leaks_token(tmp_path,
     }
     space_create = [c for c in created if c["repo_type"] == "space"][0]
     assert space_create["space_sdk"] == "gradio"
+
+    # Default run stays private: no update_repo_settings calls
+    assert [kw for name, kw in calls if name == "update_repo_settings"] == []
 
     space_vars = [kw for name, kw in calls if name == "add_space_variable"]
     assert space_vars == [
@@ -213,29 +305,22 @@ def test_execute_calls_hf_api_private_by_default_and_never_leaks_token(tmp_path,
     assert "qwen3-vl-math-ocr-mmproj-f16.gguf" in gguf_uploads
     assert "README.md" in gguf_uploads
 
+    # Uploaded adapter model card uses the final metrics path and mentions Unsloth
+    adapter_card = state["uploaded_texts"][("linzialessandro/qwen3-vl-math-ocr", "README.md")]
+    assert "results/finetuned_final/metrics.json" in adapter_card
+    assert "Unsloth" in adapter_card
 
-def test_execute_public_sets_private_false_when_gate_passes(tmp_path, monkeypatch):
+
+def test_execute_public_creates_private_verifies_then_flips_visibility(tmp_path, monkeypatch):
     adapter_dir, gguf_dir, metrics_path, baselines_path = _make_release_fixture(tmp_path)
     monkeypatch.setenv("HF_TOKEN", "hf_PUBLIC_TEST_TOKEN_000")
 
-    created = []
-
-    class FakeHfApi:
-        def __init__(self, token=None):
-            pass
-
-        def create_repo(self, **kwargs):
-            created.append(kwargs)
-
-        def upload_folder(self, **kwargs):
-            pass
-
-        def upload_file(self, **kwargs):
-            pass
-
-        def add_space_variable(self, **kwargs):
-            pass
-
+    FakeHfApi, state = _make_fake_hf_api(
+        extra_remote_files={
+            "linzialessandro/qwen3-vl-math-ocr": [".gitattributes"],
+            "linzialessandro/qwen3-vl-math-ocr-GGUF": [".gitattributes"],
+        }
+    )
     monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(HfApi=FakeHfApi))
 
     rc = publish_hf.main([
@@ -246,11 +331,70 @@ def test_execute_public_sets_private_false_when_gate_passes(tmp_path, monkeypatc
         "--metrics", str(metrics_path),
         "--baselines", str(baselines_path),
         "--public",
+        "--skip-space",
         "--execute",
     ])
     assert rc == 0
-    assert len(created) == 3
-    assert all(c["private"] is False for c in created)
+
+    calls = state["calls"]
+    created = [kw for name, kw in calls if name == "create_repo"]
+    assert len(created) == 2
+    assert all(c["private"] is True for c in created)
+    assert all(c["exist_ok"] is True for c in created)
+
+    verified = [kw for name, kw in calls if name == "list_repo_files"]
+    assert [(v["repo_id"], v["repo_type"]) for v in verified] == [
+        ("linzialessandro/qwen3-vl-math-ocr", "model"),
+        ("linzialessandro/qwen3-vl-math-ocr-GGUF", "model"),
+    ]
+
+    flipped = [kw for name, kw in calls if name == "update_repo_settings"]
+    assert flipped == [
+        {
+            "repo_id": "linzialessandro/qwen3-vl-math-ocr",
+            "private": False,
+            "repo_type": "model",
+        },
+        {
+            "repo_id": "linzialessandro/qwen3-vl-math-ocr-GGUF",
+            "private": False,
+            "repo_type": "model",
+        },
+    ]
+
+    # All verify calls happen before any visibility flip
+    call_names = [name for name, _ in calls]
+    last_verify = max(i for i, n in enumerate(call_names) if n == "list_repo_files")
+    first_flip = min(i for i, n in enumerate(call_names) if n == "update_repo_settings")
+    assert last_verify < first_flip
+
+
+def test_execute_public_unexpected_remote_file_raises_and_does_not_flip(tmp_path, monkeypatch):
+    adapter_dir, gguf_dir, metrics_path, baselines_path = _make_release_fixture(tmp_path)
+    monkeypatch.setenv("HF_TOKEN", "hf_VERIFY_FAIL_TOKEN")
+
+    for bad_repo, bad_file in (
+        ("linzialessandro/qwen3-vl-math-ocr", "training_args.bin"),
+        ("linzialessandro/qwen3-vl-math-ocr-GGUF", "SHA256SUMS"),
+    ):
+        FakeHfApi, state = _make_fake_hf_api(extra_remote_files={bad_repo: [bad_file]})
+        monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(HfApi=FakeHfApi))
+
+        with pytest.raises(RuntimeError, match=bad_file):
+            publish_hf.main([
+                "--user", "linzialessandro",
+                "--name", "qwen3-vl-math-ocr",
+                "--adapter-dir", str(adapter_dir),
+                "--gguf-dir", str(gguf_dir),
+                "--metrics", str(metrics_path),
+                "--baselines", str(baselines_path),
+                "--public",
+                "--skip-space",
+                "--execute",
+            ])
+
+        flipped = [kw for name, kw in state["calls"] if name == "update_repo_settings"]
+        assert flipped == [], f"Visibility must not be flipped when {bad_repo} has {bad_file}"
 
 
 def test_execute_requires_hf_token_and_scrubs_token_on_error(tmp_path, monkeypatch):
@@ -356,9 +500,7 @@ def test_skip_space_plans_no_space_actions(tmp_path, capsys):
     assert "ADAPTER_REPO_ID" not in out
 
 
-def test_adapter_upload_excludes_pickles_and_old_readme(tmp_path, monkeypatch):
-    import fnmatch
-
+def test_adapter_upload_uses_strict_allow_patterns(tmp_path, monkeypatch):
     adapter_dir, gguf_dir, metrics_path, baselines_path = _make_release_fixture(tmp_path)
     (adapter_dir / "training_args.bin").write_bytes(b"pickle")
     (adapter_dir / "weights.pt").write_bytes(b"pickle")
@@ -367,27 +509,9 @@ def test_adapter_upload_excludes_pickles_and_old_readme(tmp_path, monkeypatch):
     (adapter_dir / "raw.pickle").write_bytes(b"pickle")
     (adapter_dir / "README.md").write_text("old auto-generated card", encoding="utf-8")
     (adapter_dir / "SHA256SUMS").write_text("deadbeef  training_args.bin\n", encoding="utf-8")
-    (adapter_dir / "adapter_model.safetensors").write_bytes(b"safe")
 
-    monkeypatch.setenv("HF_TOKEN", "hf_IGNORE_TEST_TOKEN")
-    folder_calls = []
-
-    class FakeHfApi:
-        def __init__(self, token=None):
-            pass
-
-        def create_repo(self, **kwargs):
-            pass
-
-        def upload_folder(self, **kwargs):
-            folder_calls.append(kwargs)
-
-        def upload_file(self, **kwargs):
-            pass
-
-        def add_space_variable(self, **kwargs):
-            pass
-
+    monkeypatch.setenv("HF_TOKEN", "hf_ALLOW_TEST_TOKEN")
+    FakeHfApi, state = _make_fake_hf_api()
     monkeypatch.setitem(sys.modules, "huggingface_hub", types.SimpleNamespace(HfApi=FakeHfApi))
 
     rc = publish_hf.main([
@@ -401,10 +525,49 @@ def test_adapter_upload_excludes_pickles_and_old_readme(tmp_path, monkeypatch):
         "--execute",
     ])
     assert rc == 0
+    folder_calls = [kw for name, kw in state["calls"] if name == "upload_folder"]
     assert len(folder_calls) == 1
-    patterns = folder_calls[0]["ignore_patterns"]
+    patterns = folder_calls[0]["allow_patterns"]
+    assert patterns == EXPECTED_ADAPTER_FILES
+    for allowed in EXPECTED_ADAPTER_FILES:
+        assert any(fnmatch.fnmatch(allowed, pat) for pat in patterns), f"{allowed} not allowed by {patterns}"
     for blocked in ("training_args.bin", "weights.pt", "state.pth", "extra.pkl", "raw.pickle", "README.md", "SHA256SUMS"):
-        assert any(fnmatch.fnmatch(blocked, pat) for pat in patterns), f"{blocked} not excluded by {patterns}"
-    for allowed in ("adapter_config.json", "adapter_model.safetensors", "tokenizer.json"):
-        assert not any(fnmatch.fnmatch(allowed, pat) for pat in patterns), f"{allowed} unexpectedly excluded"
+        assert not any(fnmatch.fnmatch(blocked, pat) for pat in patterns), f"{blocked} unexpectedly allowed"
+
+    # Only the six adapter files + separately uploaded README.md end up in the repo
+    uploaded_adapter_files = state["repo_files"][("linzialessandro/qwen3-vl-math-ocr", "model")]
+    assert uploaded_adapter_files == set(EXPECTED_ADAPTER_FILES) | {"README.md"}
+
+
+def test_build_gguf_readme_includes_license_base_model_caveats_and_llamacpp_flags():
+    readme = publish_hf.build_gguf_readme(
+        "linzialessandro/qwen3-vl-math-ocr",
+        "linzialessandro/qwen3-vl-math-ocr-GGUF",
+        [
+            "/tmp/qwen3-vl-math-ocr-Q4_K_M.gguf",
+            "/tmp/qwen3-vl-math-ocr-Q8_0.gguf",
+            "/tmp/qwen3-vl-math-ocr-mmproj-f16.gguf",
+        ],
+    )
+    frontmatter, body = readme.split("\n---\n", 1)
+    assert "license: cc-by-nc-sa-4.0" in frontmatter
+    assert "base_model: Qwen/Qwen3-VL-2B-Instruct" in frontmatter
+    assert "linzialessandro/math-ocr-data" in frontmatter
+
+    assert "Qwen/Qwen3-VL-2B-Instruct" in body
+    assert "https://huggingface.co/linzialessandro/qwen3-vl-math-ocr" in body
+    assert "## License" in body
+    assert "CC BY-NC-SA 4.0" in body
+
+    # Caveats
+    low = body.lower()
+    assert "not a general document ocr" in low
+    assert "homework" in low and "solver" in low
+    assert "phone photos" in low
+    assert "compile-rate" in low or "compile rate" in low
+
+    # llama.cpp flags & prompt
+    assert "-c 4096 --image-max-tokens 1024" in body
+    assert "--temp 0" in body
+    assert "Transcribe the mathematical formula in this image into LaTeX." in body
 

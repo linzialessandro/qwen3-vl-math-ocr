@@ -8,13 +8,16 @@ Dry-run by default (prints every planned action without touching the network):
         --name qwen3-vl-math-ocr \
         --adapter-dir ckpt/adapter \
         --gguf-dir export/gguf \
-        --metrics results/v1/metrics.json \
+        --metrics results/finetuned_final/metrics.json \
         --baselines results/baselines.json
 
 Pass ``--execute`` to perform the uploads using ``HF_TOKEN`` from the environment
-(never printed or logged). Repos are created private unless ``--public`` is
-passed, and ``--public`` is refused unless the fine-tuned ``exact_match`` beats
-``pix2tex`` on every test set.
+(never printed or logged). Repos are always created private first, artifacts are
+uploaded while private, and remote file lists are verified before any visibility
+change. When ``--public`` is passed (gated on fine-tuned ``exact_match`` beating
+``pix2tex`` on every test set), visibility is flipped to public via
+``update_repo_settings`` only after verification succeeds; if verification fails,
+execution raises and all repos remain private.
 """
 import argparse
 import glob
@@ -34,6 +37,14 @@ DEFAULT_SPACE_DIR = os.path.join(ROOT, "space")
 DEFAULT_TEMPLATE = build_model_card.DEFAULT_TEMPLATE
 DEFAULT_BASE_MODEL = build_model_card.DEFAULT_BASE_MODEL
 
+ADAPTER_ALLOW_PATTERNS = [
+    "adapter_config.json",
+    "adapter_model.safetensors",
+    "chat_template.jinja",
+    "processor_config.json",
+    "tokenizer.json",
+    "tokenizer_config.json",
+]
 ADAPTER_IGNORE_PATTERNS = [
     "*.bin",
     "*.pt",
@@ -43,6 +54,7 @@ ADAPTER_IGNORE_PATTERNS = [
     "README.md",
     "SHA256SUMS",
 ]
+ALLOWED_EXTRA_REPO_FILES = [".gitattributes"]
 SPACE_IGNORE_PATTERNS = ["__pycache__", "*.pyc"]
 
 
@@ -115,8 +127,8 @@ def collect_gguf_files(gguf_dir, *, require_exists=False):
     return files
 
 
-def build_gguf_readme(adapter_repo, gguf_repo, gguf_files):
-    """Build a minimal CC BY-NC-SA 4.0 README.md for the GGUF repository."""
+def build_gguf_readme(adapter_repo, gguf_repo, gguf_files, base_model=DEFAULT_BASE_MODEL):
+    """Build a CC BY-NC-SA 4.0 README.md for the GGUF repository."""
     names = [os.path.basename(p) for p in gguf_files]
     mmproj = next((n for n in names if "mmproj" in n.lower()), f"{adapter_repo.split('/')[-1]}-mmproj-f16.gguf")
     lang = next((n for n in names if "mmproj" not in n.lower()), f"{adapter_repo.split('/')[-1]}-Q4_K_M.gguf")
@@ -127,7 +139,7 @@ def build_gguf_readme(adapter_repo, gguf_repo, gguf_files):
         "  - en",
         f"license: {build_model_card.DEFAULT_LICENSE}",
         f"pipeline_tag: {build_model_card.DEFAULT_PIPELINE_TAG}",
-        f"base_model: {adapter_repo}",
+        f"base_model: {base_model}",
         "tags:",
         "  - qwen3-vl",
         "  - gguf",
@@ -141,7 +153,9 @@ def build_gguf_readme(adapter_repo, gguf_repo, gguf_files):
         "",
         f"# {gguf_repo}",
         "",
-        f"GGUF and vision projector (`mmproj`) exports of [`{adapter_repo}`](https://huggingface.co/{adapter_repo}) "
+        f"GGUF and vision projector (`mmproj`) exports of the LoRA adapter "
+        f"[`{adapter_repo}`](https://huggingface.co/{adapter_repo}) merged into "
+        f"[`{base_model}`](https://huggingface.co/{base_model}), "
         "produced by `scripts/export_gguf.py`.",
         "",
         "## Files",
@@ -155,13 +169,22 @@ def build_gguf_readme(adapter_repo, gguf_repo, gguf_files):
         f"  -m {lang} \\",
         f"  --mmproj {mmproj} \\",
         "  --image formula.png \\",
+        "  -c 4096 --image-max-tokens 1024 \\",
         "  --temp 0 \\",
         '  -p "Transcribe the mathematical formula in this image into LaTeX. Output only the LaTeX code, without $ signs or any explanation."',
         "```",
         "",
+        "## Caveats",
+        "",
+        "- Single cropped formulas only; not a general document OCR system.",
+        "- Not a homework or exam solver (transcribes formulas as written, does not solve them).",
+        "- Trained on digital ink and scans; expect a drop on phone photos.",
+        "- LaTeX compile-rate is not the same as a correct formula.",
+        "",
         "## License",
         "",
-        "CC BY-NC-SA 4.0 (non-commercial, attribution, share-alike).",
+        f"CC BY-NC-SA 4.0 (non-commercial, attribution, share-alike). "
+        f"Base model [`{base_model}`](https://huggingface.co/{base_model}) is Apache-2.0.",
         "",
     ])
 
@@ -192,20 +215,24 @@ def build_plan(
             raise FileNotFoundError(f"Space directory does not exist: {space_dir}")
 
     gguf_files = collect_gguf_files(gguf_dir, require_exists=require_paths)
+    adapter_expected = list(ADAPTER_ALLOW_PATTERNS) + ["README.md"]
+    gguf_expected = (
+        [os.path.basename(p) for p in gguf_files] if gguf_files else ["*.gguf"]
+    ) + ["README.md"]
 
     actions = [
         {
             "action": "create_repo",
             "repo_id": adapter_repo,
             "repo_type": "model",
-            "private": private,
+            "private": True,
         },
         {
             "action": "upload_folder",
             "repo_id": adapter_repo,
             "repo_type": "model",
             "folder_path": adapter_dir,
-            "ignore_patterns": list(ADAPTER_IGNORE_PATTERNS),
+            "allow_patterns": list(ADAPTER_ALLOW_PATTERNS),
         },
         {
             "action": "upload_file",
@@ -215,10 +242,17 @@ def build_plan(
             "source": "rendered-model-card",
         },
         {
+            "action": "verify_repo_files",
+            "repo_id": adapter_repo,
+            "repo_type": "model",
+            "expected_files": adapter_expected,
+            "allowed_extra_files": list(ALLOWED_EXTRA_REPO_FILES),
+        },
+        {
             "action": "create_repo",
             "repo_id": gguf_repo,
             "repo_type": "model",
-            "private": private,
+            "private": True,
         },
     ]
 
@@ -248,6 +282,13 @@ def build_plan(
             "path_in_repo": "README.md",
             "source": "rendered-gguf-card",
         },
+        {
+            "action": "verify_repo_files",
+            "repo_id": gguf_repo,
+            "repo_type": "model",
+            "expected_files": gguf_expected,
+            "allowed_extra_files": list(ALLOWED_EXTRA_REPO_FILES),
+        },
     ])
 
     if not skip_space:
@@ -257,7 +298,7 @@ def build_plan(
             "repo_id": space_repo,
             "repo_type": "space",
             "space_sdk": "gradio",
-            "private": private,
+            "private": True,
         },
         {
             "action": "upload_folder",
@@ -281,6 +322,29 @@ def build_plan(
             "key": "BASE_MODEL_ID",
             "value": base_model,
         })
+
+    if public:
+        actions.extend([
+            {
+                "action": "update_repo_settings",
+                "repo_id": adapter_repo,
+                "repo_type": "model",
+                "private": False,
+            },
+            {
+                "action": "update_repo_settings",
+                "repo_id": gguf_repo,
+                "repo_type": "model",
+                "private": False,
+            },
+        ])
+        if not skip_space:
+            actions.append({
+                "action": "update_repo_settings",
+                "repo_id": space_repo,
+                "repo_type": "space",
+                "private": False,
+            })
 
     return {
         "adapter_repo": adapter_repo,
@@ -312,13 +376,28 @@ def format_plan(plan):
                 f"  [{idx}] create_repo {step['repo_id']} (type={step['repo_type']}, visibility={vis}{sdk})"
             )
         elif kind == "upload_folder":
+            extra = ""
+            if step.get("allow_patterns"):
+                extra = f", allow_patterns={step['allow_patterns']}"
             lines.append(
-                f"  [{idx}] upload_folder {step['folder_path']} -> {step['repo_id']} (type={step['repo_type']})"
+                f"  [{idx}] upload_folder {step['folder_path']} -> {step['repo_id']} "
+                f"(type={step['repo_type']}{extra})"
             )
         elif kind == "upload_file":
             lines.append(
                 f"  [{idx}] upload_file {step['source']} -> {step['repo_id']}:{step['path_in_repo']} "
                 f"(type={step['repo_type']})"
+            )
+        elif kind == "verify_repo_files":
+            lines.append(
+                f"  [{idx}] verify_repo_files {step['repo_id']} "
+                f"(type={step['repo_type']}, expected={step['expected_files']})"
+            )
+        elif kind == "update_repo_settings":
+            vis = "private" if step["private"] else "public"
+            lines.append(
+                f"  [{idx}] update_repo_settings {step['repo_id']} "
+                f"(type={step['repo_type']}, visibility={vis})"
             )
         elif kind == "add_space_variable":
             lines.append(
@@ -365,17 +444,20 @@ def execute_plan(plan, *, model_card_text, gguf_card_text, token, api=None):
                     flush=True,
                 )
             elif kind == "upload_folder":
+                allow = step.get("allow_patterns")
                 ignore = step.get("ignore_patterns")
-                if ignore is None:
+                if allow is None and ignore is None:
                     if step["repo_type"] == "space":
                         ignore = list(SPACE_IGNORE_PATTERNS)
                     elif step["repo_type"] == "model":
-                        ignore = list(ADAPTER_IGNORE_PATTERNS)
+                        allow = list(ADAPTER_ALLOW_PATTERNS)
                 kwargs = {
                     "folder_path": step["folder_path"],
                     "repo_id": step["repo_id"],
                     "repo_type": step["repo_type"],
                 }
+                if allow:
+                    kwargs["allow_patterns"] = allow
                 if ignore:
                     kwargs["ignore_patterns"] = ignore
                 api.upload_folder(**kwargs)
@@ -396,6 +478,49 @@ def execute_plan(plan, *, model_card_text, gguf_card_text, token, api=None):
                 )
                 print(
                     f"uploaded file {step['path_in_repo']} -> {step['repo_id']}",
+                    flush=True,
+                )
+            elif kind == "verify_repo_files":
+                remote_files = set(
+                    api.list_repo_files(
+                        repo_id=step["repo_id"],
+                        repo_type=step["repo_type"],
+                    )
+                )
+                expected = set(step["expected_files"])
+                optional = set(step.get("allowed_extra_files", ALLOWED_EXTRA_REPO_FILES))
+                unexpected = sorted(remote_files - expected - optional)
+                missing = sorted(expected - remote_files)
+                if unexpected or missing:
+                    problems = []
+                    if unexpected:
+                        problems.append(f"unexpected files: {unexpected}")
+                    if missing:
+                        problems.append(f"missing files: {missing}")
+                    raise ValueError(
+                        f"Remote file verification failed for {step['repo_id']} "
+                        f"({'; '.join(problems)}); leaving repo private"
+                    )
+                print(
+                    f"verified files on {step['repo_id']} ({len(remote_files)} files)",
+                    flush=True,
+                )
+            elif kind == "update_repo_settings":
+                if hasattr(api, "update_repo_settings"):
+                    api.update_repo_settings(
+                        repo_id=step["repo_id"],
+                        private=step["private"],
+                        repo_type=step["repo_type"],
+                    )
+                else:
+                    api.update_repo_visibility(
+                        repo_id=step["repo_id"],
+                        private=step["private"],
+                        repo_type=step["repo_type"],
+                    )
+                print(
+                    f"updated visibility of {step['repo_type']} repo {step['repo_id']} "
+                    f"to {'private' if step['private'] else 'public'}",
                     flush=True,
                 )
             elif kind == "add_space_variable":
@@ -471,6 +596,7 @@ def main(argv=None):
             base_model=a.base_model,
             gguf_repo_id=gguf_repo,
             revision=a.revision,
+            metrics_link=build_model_card.DEFAULT_METRICS_LINK,
         )
 
     plan = build_plan(
@@ -494,7 +620,12 @@ def main(argv=None):
     if not token:
         raise SystemExit("HF_TOKEN environment variable is required when --execute is passed")
 
-    gguf_card_text = build_gguf_readme(adapter_repo, gguf_repo, plan["gguf_files"])
+    gguf_card_text = build_gguf_readme(
+        adapter_repo,
+        gguf_repo,
+        plan["gguf_files"],
+        base_model=a.base_model,
+    )
     execute_plan(
         plan,
         model_card_text=model_card_text,

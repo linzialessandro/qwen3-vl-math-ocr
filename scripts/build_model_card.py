@@ -2,7 +2,7 @@
 """Render docs/model-card-template.md into a final Hugging Face README.md.
 
     python scripts/build_model_card.py \
-        --metrics results/v1/metrics.json \
+        --metrics results/finetuned_final/metrics.json \
         --baselines results/baselines.json \
         --repo-id linzialessandro/qwen3-vl-math-ocr \
         --out dist/README.md
@@ -25,6 +25,7 @@ DEFAULT_BASE_MODEL = "Qwen/Qwen3-VL-2B-Instruct"
 DEFAULT_DATASET = "linzialessandro/math-ocr-data"
 DEFAULT_LICENSE = "cc-by-nc-sa-4.0"
 DEFAULT_PIPELINE_TAG = "image-text-to-text"
+DEFAULT_METRICS_LINK = "results/finetuned_final/metrics.json"
 DEFAULT_TAGS = ("qwen3-vl", "lora", "math-ocr", "latex", "handwriting", "ocr")
 DEFAULT_ADAPTATION = (
     "LoRA on the language-model attention and MLP projections (r=16, alpha=16, no dropout; Unsloth/PEFT). "
@@ -399,7 +400,7 @@ def render_model_card(
     gguf_repo_id=None,
     revision="main",
     adaptation=DEFAULT_ADAPTATION,
-    metrics_link="results/",
+    metrics_link=DEFAULT_METRICS_LINK,
 ):
     """Render a template string into a complete HF model card README.md."""
     validate_metrics(metrics)
@@ -486,7 +487,7 @@ def parse_args(argv=None):
     ap.add_argument("--dataset", default=DEFAULT_DATASET)
     ap.add_argument("--revision", default="main")
     ap.add_argument("--adaptation", default=DEFAULT_ADAPTATION)
-    ap.add_argument("--metrics-link", default="results/")
+    ap.add_argument("--metrics-link", default=DEFAULT_METRICS_LINK)
     return ap.parse_args(argv)
 
 
