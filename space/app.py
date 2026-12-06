@@ -25,12 +25,44 @@ except ImportError:
     spaces = _SpacesFallback()
 
 DEFAULT_BASE_MODEL = "Qwen/Qwen3-VL-2B-Instruct"
+DEFAULT_MAX_NEW_TOKENS = 128
+MODEL_URL = "https://huggingface.co/linzialessandro/qwen3-vl-math-ocr"
+DATASET_URL = "https://huggingface.co/datasets/linzialessandro/math-ocr-data"
 INSTRUCTION = (
     "Transcribe the mathematical formula in this image into LaTeX. "
     "Output only the LaTeX code, without $ signs or any explanation."
 )
 MAX_SIDE = 768
 MIN_SIDE = 64
+
+APP_DIR = os.path.dirname(os.path.abspath(__file__))
+EXAMPLES_DIR = os.path.join(APP_DIR, "examples")
+EXAMPLES = [
+    {
+        "path": os.path.join(EXAMPLES_DIR, "crohme2023.png"),
+        "source": "CROHME 2023",
+        "split": "test",
+        "id": "crohme2023-test-form_5_742_E3707",
+        "reference": "C ( x , y ) = C ( x - y )",
+        "license": "CC BY-NC-SA 3.0",
+    },
+    {
+        "path": os.path.join(EXAMPLES_DIR, "im2latex.png"),
+        "source": "IM2LATEX-100K",
+        "split": "test",
+        "id": "im2latex-test-40919510bf",
+        "reference": r"\frac { \alpha ( \nu ) I ( \nu ) d \nu } { h \nu } .",
+        "license": "CC0 1.0",
+    },
+    {
+        "path": os.path.join(EXAMPLES_DIR, "mathwriting.png"),
+        "source": "MathWriting",
+        "split": "test",
+        "id": "mathwriting-test-605ce333860b7356",
+        "reference": "d , d _ { 0 } > d _ { c }",
+        "license": "CC BY-NC-SA 4.0",
+    },
+]
 
 _ENV_RE = re.compile(r"(\\(?:begin|end))\s*\{\s*((?:[A-Za-z*]\s*)+)\}")
 _MODEL_CACHE = {}
@@ -40,6 +72,44 @@ def get_model_config():
     base_model = os.environ.get("BASE_MODEL_ID", DEFAULT_BASE_MODEL).strip() or DEFAULT_BASE_MODEL
     adapter = os.environ.get("ADAPTER_REPO_ID", "").strip() or None
     return base_model, adapter
+
+
+def select_device_and_dtype(torch_mod=None):
+    """Choose execution device and dtype; use fp32 on CPU and bf16 only when supported."""
+    if torch_mod is None:
+        import torch as torch_mod
+
+    if torch_mod.cuda.is_available():
+        if hasattr(torch_mod.cuda, "is_bf16_supported"):
+            bf16_ok = bool(torch_mod.cuda.is_bf16_supported())
+        else:
+            bf16_ok = torch_mod.cuda.get_device_capability()[0] >= 8
+        dtype = torch_mod.bfloat16 if bf16_ok else torch_mod.float16
+        return "cuda", dtype
+    return "cpu", torch_mod.float32
+
+
+def has_gpu_runtime(torch_mod=None):
+    if os.environ.get("SPACES_ZERO_GPU", "").strip() == "1":
+        return True
+    if torch_mod is None:
+        try:
+            import torch as torch_mod
+        except ImportError:
+            return False
+    return bool(torch_mod.cuda.is_available())
+
+
+def get_runtime_note(torch_mod=None):
+    if has_gpu_runtime(torch_mod=torch_mod):
+        return (
+            "Running on GPU (ZeroGPU/CUDA). The first request may take a few seconds "
+            "while the model loads."
+        )
+    return (
+        "Note: running on CPU without CUDA — inference is slow and may take tens of "
+        "seconds per formula."
+    )
 
 
 def prepare_image(img):
@@ -96,6 +166,17 @@ def format_preview(latex):
     return f"$$\n{body}\n$$"
 
 
+def format_examples_attribution():
+    items = [
+        f"- **{ex['source']}** (`split={ex['split']}`, id `{ex['id']}`, {ex['license']})"
+        for ex in EXAMPLES
+    ]
+    return (
+        f"Example images come from held-out public test splits in "
+        f"[`linzialessandro/math-ocr-data`]({DATASET_URL}):\n" + "\n".join(items)
+    )
+
+
 def load_model(base_model_id=None, adapter_repo_id=None):
     if base_model_id is None:
         base_model_id, env_adapter = get_model_config()
@@ -109,11 +190,7 @@ def load_model(base_model_id=None, adapter_repo_id=None):
     import torch
     from transformers import AutoModelForImageTextToText, AutoProcessor
 
-    device = "cuda" if torch.cuda.is_available() else "cpu"
-    if device == "cuda":
-        dtype = torch.bfloat16 if torch.cuda.get_device_capability()[0] >= 8 else torch.float16
-    else:
-        dtype = torch.bfloat16
+    device, dtype = select_device_and_dtype(torch)
 
     proc = AutoProcessor.from_pretrained(adapter_repo_id or base_model_id)
     model = AutoModelForImageTextToText.from_pretrained(base_model_id, dtype=dtype)
@@ -127,7 +204,7 @@ def load_model(base_model_id=None, adapter_repo_id=None):
 
 
 @spaces.GPU
-def transcribe(image_input, max_new_tokens=256):
+def transcribe(image_input, max_new_tokens=DEFAULT_MAX_NEW_TOKENS):
     img = extract_image(image_input)
     if img is None:
         return "", "_Upload or draw a formula first._"
@@ -171,7 +248,10 @@ def build_demo():
     with gr.Blocks(title="Math OCR (Qwen3-VL-2B)") as demo:
         gr.Markdown(
             "# Handwritten & Printed Math to LaTeX\n"
-            "Upload a cropped formula image or draw one on the pad to transcribe it to LaTeX."
+            f"Fine-tuned LoRA adapter [`linzialessandro/qwen3-vl-math-ocr`]({MODEL_URL}) "
+            f"on base model [`{DEFAULT_BASE_MODEL}`](https://huggingface.co/{DEFAULT_BASE_MODEL}). "
+            "Upload a cropped formula image or draw one on the pad to transcribe it to LaTeX.\n\n"
+            f"_{get_runtime_note()}_"
         )
         with gr.Row():
             with gr.Column():
@@ -179,6 +259,11 @@ def build_demo():
                     with gr.Tab("Upload"):
                         upload_img = gr.Image(type="pil", label="Formula image")
                         upload_btn = gr.Button("Transcribe uploaded image", variant="primary")
+                        gr.Examples(
+                            examples=[[ex["path"]] for ex in EXAMPLES],
+                            inputs=[upload_img],
+                            label="Example test formulas",
+                        )
                     with gr.Tab("Draw"):
                         draw_pad = gr.Sketchpad(
                             type="pil",
@@ -192,6 +277,8 @@ def build_demo():
                     label="Rendered preview",
                     latex_delimiters=latex_delimiters,
                 )
+
+        gr.Markdown(format_examples_attribution())
 
         upload_btn.click(fn=transcribe, inputs=[upload_img], outputs=[latex_out, preview_out])
         draw_btn.click(fn=transcribe, inputs=[draw_pad], outputs=[latex_out, preview_out])

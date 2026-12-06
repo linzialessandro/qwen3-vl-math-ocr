@@ -40,6 +40,7 @@ the blanks, and do not invent numbers. Code for the project:
 ## Model details
 
 - **Base model:** [`Qwen/Qwen3-VL-2B-Instruct`](https://huggingface.co/Qwen/Qwen3-VL-2B-Instruct) (Apache-2.0, 2.1B)
+- **Interactive demo:** [![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/linzialessandro/qwen3-vl-math-ocr/blob/main/notebooks/demo.ipynb)
 - **Adaptation:** *Fill in: rank, alpha, target modules, steps, batch size, learning rate, schedule, max length, checkpoint.*
 - **Input:** an image of a handwritten or printed mathematical formula.
 - **Output:** LaTeX, in the project's normalized form (`mathocr/normalize.py`).

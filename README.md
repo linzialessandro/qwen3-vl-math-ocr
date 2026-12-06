@@ -5,6 +5,7 @@ model, trained on public data with free Colab compute.
 
 [![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
 [![Dataset](https://img.shields.io/badge/Hugging%20Face-math--ocr--data-ffcc00?logo=huggingface&logoColor=white)](https://huggingface.co/datasets/linzialessandro/math-ocr-data)
+[![Open In Colab](https://colab.research.google.com/assets/colab-badge.svg)](https://colab.research.google.com/github/linzialessandro/qwen3-vl-math-ocr/blob/main/notebooks/demo.ipynb)
 
 <p align="center">
   <img src="docs/assets/hero.png" alt="Six test formulas from the public dataset (MathWriting, CROHME 2023, IM2LATEX-100K) shown next to their gold LaTeX labels." width="100%">
@@ -46,7 +47,8 @@ batch size 16, about one pass over the 63.7k-example mix), published as
 [`linzialessandro/qwen3-vl-math-ocr`](https://huggingface.co/linzialessandro/qwen3-vl-math-ocr)
 with Q4_K_M and Q8_0 GGUF builds in
 [`linzialessandro/qwen3-vl-math-ocr-GGUF`](https://huggingface.co/linzialessandro/qwen3-vl-math-ocr-GGUF)
-(CC BY-NC-SA 4.0).
+(CC BY-NC-SA 4.0) and an interactive demo notebook on Google Colab:
+[`notebooks/demo.ipynb`](https://colab.research.google.com/github/linzialessandro/qwen3-vl-math-ocr/blob/main/notebooks/demo.ipynb).
 
 ## Quickstart (CPU)
 
