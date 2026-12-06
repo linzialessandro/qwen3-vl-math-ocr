@@ -423,12 +423,13 @@ def test_leaderboard_execute_metrics_and_table_shape(tmp_path):
     )
 
     assert len(sdk.models.calls) == 4
-    # Confirm thinking_level=low was sent
+    # Confirm thinking_level=low was sent (supports both raw string and ThinkingLevel enum)
     cfg = sdk.models.calls[0]["config"]
     if isinstance(cfg, dict):
-        assert cfg["thinking_config"]["thinking_level"] == "low"
+        tl = cfg["thinking_config"]["thinking_level"]
     else:
-        assert cfg.thinking_config.thinking_level == "low"
+        tl = cfg.thinking_config.thinking_level
+    assert str(getattr(tl, "value", tl)).lower() == "low"
 
     metrics_path = out_dir / "metrics.json"
     assert metrics_path.exists()

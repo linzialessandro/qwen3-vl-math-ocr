@@ -36,19 +36,24 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
 from mathocr.postprocess import repair as repair_latex  # noqa: E402
 from mathocr.prompt import messages, prepare_image  # noqa: E402
 
-# v2 pilot (Qwen3-VL-4B QLoRA on T4) planning constants (throughput is an estimate
-# until measured in the first 30-step smoke run).
+# v2 pilot (Qwen3-VL-4B QLoRA) planning constants (throughput is an estimate
+# until measured in session 1's inline 30-step smoke run).
 PILOT_MODEL = "unsloth/Qwen3-VL-4B-Instruct-unsloth-bnb-4bit"
 PILOT_FALLBACK_MODEL = "Qwen/Qwen3-VL-4B-Instruct"
 PILOT_MIX = ["mathwriting=8000", "crohme2019=4000", "im2latex=4000"]
 PILOT_SEED = 3407
 PILOT_EFFECTIVE_BATCH = 16
 PILOT_ESTIMATED_EX_PER_SEC = 1.3
-PILOT_TRAIN_SESSIONS = 2
+PILOT_TRAIN_SESSIONS = 6
 PILOT_NET_TRAIN_MINUTES_PER_SESSION = 25
 PILOT_SMOKE_STEPS = 30
 PILOT_MAX_PIXELS = 448 * 448
+PILOT_AMPERE_MAX_PIXELS = 512 * 512
 PILOT_OOM_MAX_PIXELS = 384 * 384
+PILOT_T4_BATCH_SIZE = 2
+PILOT_T4_GRAD_ACCUM = 8
+PILOT_AMPERE_BATCH_SIZE = 4
+PILOT_AMPERE_GRAD_ACCUM = 4
 
 
 def pilot_steps_for_throughput(
@@ -100,7 +105,7 @@ def status(out, **k):
 
 
 def load_mix(data, split, mix, seed):
-    """mix: ["mathwriting=60000", "crohme2019=all", ...]. Returns shuffled records."""
+    """mix: ["mathwriting=60000", "crohme2019=all", ...]. Returns deterministically shuffled records."""
     rng = random.Random(seed)
     recs = []
     for spec in mix:
@@ -109,6 +114,8 @@ def load_mix(data, split, mix, seed):
         if not os.path.exists(path):
             raise FileNotFoundError(path)
         rows = [json.loads(l) for l in open(path)]
+        # Stable sort before shuffling so order is a pure function of (seed, records).
+        rows.sort(key=lambda r: (str(r.get("source", "")), str(r.get("id", "")), str(r.get("image", ""))))
         rng.shuffle(rows)
         if n and n != "all":
             k = int(n)
@@ -117,6 +124,85 @@ def load_mix(data, split, mix, seed):
         recs += rows
     rng.shuffle(recs)
     return recs
+
+
+def epoch_indices(num_examples, epoch=0, seed=0):
+    """Deterministic index order for a given epoch (epoch 0 is identity over load_mix order)."""
+    n = int(num_examples)
+    if n <= 0:
+        return []
+    idxs = list(range(n))
+    if int(epoch) > 0:
+        random.Random(int(seed) + int(epoch)).shuffle(idxs)
+    return idxs
+
+
+def resumable_indices(num_examples, start_step=0, effective_batch=PILOT_EFFECTIVE_BATCH, seed=0):
+    """Return the remaining deterministic dataset indices for the current epoch starting at start_step * effective_batch."""
+    n = int(num_examples)
+    if n <= 0:
+        return []
+    offset = max(0, int(start_step)) * int(effective_batch)
+    epoch = offset // n
+    within = offset % n
+    return epoch_indices(n, epoch=epoch, seed=seed)[within:]
+
+
+try:
+    from torch.utils.data import Sampler as _BaseSampler
+except ImportError:  # pragma: no cover
+    _BaseSampler = object
+
+
+class ResumableSampler(_BaseSampler):
+    """Deterministic sequential/epoch sampler that resumes at start_offset without replaying seen examples."""
+
+    def __init__(self, num_examples, start_offset=0, seed=0):
+        self.num_examples = int(num_examples)
+        self.start_offset = max(0, int(start_offset))
+        self.seed = int(seed)
+        self._calls = 0
+
+    def _indices_for_call(self, call_idx):
+        if self.num_examples <= 0:
+            return []
+        base_epoch = self.start_offset // self.num_examples
+        if call_idx == 0:
+            within = self.start_offset % self.num_examples
+            return epoch_indices(self.num_examples, epoch=base_epoch, seed=self.seed)[within:]
+        return epoch_indices(self.num_examples, epoch=base_epoch + call_idx, seed=self.seed)
+
+    def __iter__(self):
+        idxs = self._indices_for_call(self._calls)
+        self._calls += 1
+        return iter(idxs)
+
+    def __len__(self):
+        if self.num_examples <= 0:
+            return 0
+        if self._calls == 0:
+            return self.num_examples - (self.start_offset % self.num_examples)
+        return self.num_examples
+
+
+def checkpoint_step(ckpt_dir):
+    """Read global_step from trainer_state.json if available, else parse checkpoint-<step>."""
+    if not ckpt_dir:
+        return 0
+    state_path = os.path.join(ckpt_dir, "trainer_state.json")
+    if os.path.isfile(state_path):
+        try:
+            with open(state_path) as f:
+                return int(json.load(f).get("global_step", 0))
+        except (OSError, ValueError, TypeError, json.JSONDecodeError):
+            pass
+    base = os.path.basename(os.path.normpath(ckpt_dir))
+    if "-" in base:
+        try:
+            return int(base.rsplit("-", 1)[-1])
+        except ValueError:
+            pass
+    return 0
 
 
 class Pairs:
@@ -200,9 +286,10 @@ class Collator:
 
 
 def use_bf16(precision, cuda, capability=None):
-    """bf16 on Ampere or newer (L4, A100), fp16 on a T4. torch reports bf16 as
-    "supported" on a T4 through emulation, which is slow and not what we want,
-    so decide on the compute capability, not on is_bf16_supported()."""
+    """bf16 on Ampere or newer (L4, A100, H100, G4 if cc >= 8), fp16 on a T4.
+    torch reports bf16 as "supported" on a T4 through emulation, which is slow
+    and not what we want, so decide on the compute capability, not on
+    is_bf16_supported()."""
     if precision == "bf16":
         return bool(cuda)
     if precision == "fp16" or not cuda:
@@ -211,6 +298,80 @@ def use_bf16(precision, cuda, capability=None):
         import torch
         capability = torch.cuda.get_device_capability()
     return capability[0] >= 8
+
+
+def pilot_hardware_profile(cuda, capability=None, device_name=None, oom_fallback=False):
+    """Select hardware-aware pilot-4b batch/resolution/precision settings for the *current* device.
+
+    Effective batch size stays 16 across all tiers so checkpoint resume offsets
+    (global_step * 16) are identical when switching GPUs across sessions.
+    """
+    if oom_fallback:
+        bf16 = use_bf16("auto", cuda, capability=capability)
+        return {
+            "tier": "oom_fallback",
+            "device_name": device_name,
+            "bf16": bf16,
+            "batch_size": 1,
+            "grad_accum": 16,
+            "max_pixels": PILOT_OOM_MAX_PIXELS,
+        }
+    if not cuda:
+        return {
+            "tier": "cpu",
+            "device_name": device_name or "cpu",
+            "bf16": False,
+            "batch_size": PILOT_T4_BATCH_SIZE,
+            "grad_accum": PILOT_T4_GRAD_ACCUM,
+            "max_pixels": PILOT_MAX_PIXELS,
+        }
+    if capability is None:
+        import torch
+        capability = torch.cuda.get_device_capability()
+    if capability[0] >= 8:
+        return {
+            "tier": "ampere_plus",
+            "device_name": device_name,
+            "bf16": True,
+            "batch_size": PILOT_AMPERE_BATCH_SIZE,
+            "grad_accum": PILOT_AMPERE_GRAD_ACCUM,
+            "max_pixels": PILOT_AMPERE_MAX_PIXELS,
+        }
+    return {
+        "tier": "t4_fp16",
+        "device_name": device_name,
+        "bf16": False,
+        "batch_size": PILOT_T4_BATCH_SIZE,
+        "grad_accum": PILOT_T4_GRAD_ACCUM,
+        "max_pixels": PILOT_MAX_PIXELS,
+    }
+
+
+def _explicit_flags(argv):
+    flags = set()
+    for tok in argv or ():
+        if tok.startswith("--"):
+            flags.add(tok.split("=", 1)[0])
+    return flags
+
+
+def apply_pilot_hardware_profile(args, argv=None, cuda=False, capability=None, device_name=None):
+    """Apply runtime GPU profile to parsed pilot-4b args without overriding explicit CLI flags."""
+    if args.preset != "pilot-4b":
+        return None
+    profile = pilot_hardware_profile(
+        cuda=cuda,
+        capability=capability,
+        device_name=device_name,
+        oom_fallback=bool(args.oom_fallback),
+    )
+    explicit = _explicit_flags(argv)
+    if "--batch-size" not in explicit and "--grad-accum" not in explicit:
+        args.batch_size = profile["batch_size"]
+        args.grad_accum = profile["grad_accum"]
+    if "--max-pixels" not in explicit:
+        args.max_pixels = profile["max_pixels"]
+    return profile
 
 
 def verify_model_repo(model_id, api=None):
@@ -322,7 +483,7 @@ def build_parser():
     ap.add_argument("--pilot-smoke", action="store_true",
                     help="30-step smoke mode for measuring s/step and VRAM before full pilot training")
     ap.add_argument("--measured-ex-per-sec", type=float, default=None,
-                    help="derive --max-steps for 2 pilot train sessions from measured examples/sec")
+                    help=f"derive --max-steps for {PILOT_TRAIN_SESSIONS} pilot train sessions from measured examples/sec")
     ap.add_argument("--repair-targets", action="store_true",
                     help="re-glue spaced environment names (e.g. \\begin { m a t r i x }) in training targets")
     ap.add_argument("--lr", type=float, default=2e-4)
@@ -382,7 +543,8 @@ def parse_args(argv=None):
 
 
 def main(argv=None):
-    a = parse_args(argv)
+    raw_argv = sys.argv[1:] if argv is None else list(argv)
+    a = parse_args(raw_argv)
     os.makedirs(a.out, exist_ok=True)
 
     import torch
@@ -392,7 +554,12 @@ def main(argv=None):
     status(a.out, phase="load_model", model=a.model, preset=a.preset)
     verify_model_repo(a.model)
     cuda = torch.cuda.is_available() and not a.cpu
-    bf16 = use_bf16(a.precision, cuda)
+    capability = torch.cuda.get_device_capability() if cuda else None
+    device_name = torch.cuda.get_device_name(0) if cuda else "cpu"
+    hw_profile = apply_pilot_hardware_profile(
+        a, argv=raw_argv, cuda=cuda, capability=capability, device_name=device_name,
+    )
+    bf16 = use_bf16(a.precision, cuda, capability=capability)
     compute_dtype = torch.bfloat16 if bf16 else (torch.float16 if cuda else torch.float32)
     targets = ["q_proj", "k_proj", "v_proj", "o_proj", "gate_proj", "up_proj", "down_proj"]
     if a.unsloth:
@@ -443,6 +610,9 @@ def main(argv=None):
     resume = latest_checkpoint(a.out)
     if not resume and a.hub_repo:
         resume = pull_hub_checkpoint(a.hub_repo, a.out)
+    resume_step = checkpoint_step(resume)
+    effective_batch = a.batch_size * a.grad_accum
+    resume_offset = resume_step * effective_batch
 
     class Deadline(TrainerCallback):
         def on_step_end(self, args, state, control, **kw):
@@ -455,6 +625,19 @@ def main(argv=None):
                 control.should_training_stop = True
             return control
 
+    class ResumableTrainer(Trainer):
+        def __init__(self, *t_args, start_offset=0, sampler_seed=0, **t_kwargs):
+            super().__init__(*t_args, **t_kwargs)
+            self._start_offset = int(start_offset)
+            self._sampler_seed = int(sampler_seed)
+
+        def _get_train_sampler(self, *s_args, **s_kwargs):
+            return ResumableSampler(
+                len(self.train_dataset),
+                start_offset=self._start_offset,
+                seed=self._sampler_seed,
+            )
+
     args = TrainingArguments(
         output_dir=a.out, per_device_train_batch_size=a.batch_size,
         per_device_eval_batch_size=a.batch_size, gradient_accumulation_steps=a.grad_accum,
@@ -465,6 +648,7 @@ def main(argv=None):
         bf16=bf16, fp16=cuda and not bf16, use_cpu=not cuda,
         optim="adamw_torch_fused" if cuda else "adamw_torch",
         dataloader_num_workers=a.workers if cuda else 0, remove_unused_columns=False,
+        ignore_data_skip=True,
         report_to="none", seed=a.seed,
         push_to_hub=bool(a.hub_repo), hub_model_id=a.hub_repo, hub_strategy="checkpoint",
         hub_private_repo=True,
@@ -475,12 +659,19 @@ def main(argv=None):
             pass
         callbacks.append(_TimeSave(a.save_every_minutes))
 
-    trainer = Trainer(model=model, args=args, train_dataset=train, eval_dataset=val,
-                      data_collator=Collator(processor, augment_p=a.augment_p, seed=a.seed,
-                                             max_pixels=a.max_pixels),
-                      callbacks=callbacks)
+    trainer = ResumableTrainer(
+        model=model, args=args, train_dataset=train, eval_dataset=val,
+        data_collator=Collator(processor, augment_p=a.augment_p, seed=a.seed,
+                               max_pixels=a.max_pixels),
+        callbacks=callbacks,
+        start_offset=resume_offset,
+        sampler_seed=a.seed,
+    )
     status(a.out, phase="train_start", n_train=len(train), n_val=len(val) if val else 0,
-           trainable=trainable, total=total, resume=resume, bf16=bf16)
+           trainable=trainable, total=total, resume=resume, resume_step=resume_step,
+           resume_offset=resume_offset, bf16=bf16,
+           hw_tier=hw_profile["tier"] if hw_profile else None,
+           batch_size=a.batch_size, grad_accum=a.grad_accum, max_pixels=a.max_pixels)
     t0 = time.time()
     trainer.train(resume_from_checkpoint=resume)
     trainer.save_model(os.path.join(a.out, "adapter"))
@@ -488,8 +679,7 @@ def main(argv=None):
     H = trainer.state.log_history
     res = {
         "steps": trainer.state.global_step, "train_seconds_this_session": round(time.time() - t0, 1),
-        "seconds_per_step": round((time.time() - t0) / max(1, trainer.state.global_step -
-                                  (int(resume.rsplit("-", 1)[-1]) if resume else 0)), 3),
+        "seconds_per_step": round((time.time() - t0) / max(1, trainer.state.global_step - resume_step), 3),
         "loss": [(h["step"], h["loss"]) for h in H if "loss" in h],
         "eval_loss": [(h["step"], h["eval_loss"]) for h in H if "eval_loss" in h],
         "trainable_params": trainable, "total_params": total, "n_train": len(train),

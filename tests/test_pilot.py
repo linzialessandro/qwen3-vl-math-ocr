@@ -50,7 +50,9 @@ def test_pilot_4b_preset_flags_and_overrides():
     assert a.save_every_minutes == 10.0
     assert a.repair_targets is True
     assert a.mix == ["mathwriting=8000", "crohme2019=4000", "im2latex=4000"]
-    assert a.max_steps == train_mod.pilot_steps_for_throughput(1.3) == 244
+    assert train_mod.PILOT_TRAIN_SESSIONS == 6
+    assert train_mod.pilot_steps_for_throughput(1.3, sessions=1) == 122
+    assert a.max_steps == train_mod.pilot_steps_for_throughput(1.3) == 731
 
     # Explicit --model override
     b = train_mod.parse_args([
@@ -73,12 +75,26 @@ def test_pilot_4b_preset_flags_and_overrides():
     ])
     assert d.max_steps == 30
 
-    # Measured throughput scales max_steps cleanly
+    # Measured throughput scales max_steps cleanly across 6 sessions
     e = train_mod.parse_args([
         "--data", "/tmp/d", "--out", "/tmp/o", "--preset", "pilot-4b",
         "--measured-ex-per-sec", "2.0",
     ])
-    assert e.max_steps == 375
+    assert e.max_steps == 1125
+
+
+def test_pilot_cu_budget_arithmetic_within_7_cu_cap():
+    t4_rate_cu_per_h = 1.5
+    train_session_cu = (35.0 / 60.0) * t4_rate_cu_per_h
+    eval_session_cu = (25.0 / 60.0) * t4_rate_cu_per_h
+    assert train_session_cu == pytest.approx(0.875)
+    assert eval_session_cu == pytest.approx(0.625)
+    # 6 train sessions (inline smoke in session 1) + 1 final eval session
+    total_train_cu = train_mod.PILOT_TRAIN_SESSIONS * train_session_cu
+    total_cu = total_train_cu + eval_session_cu
+    assert total_train_cu == pytest.approx(5.25)
+    assert total_cu == pytest.approx(5.875)
+    assert total_cu <= 7.0
 
 
 def test_precision_selection_without_cuda():
@@ -247,5 +263,185 @@ def test_session_sh_syntax_and_pilot_modes():
     r = subprocess.run(["bash", "-n", sh_path], capture_output=True, text=True)
     assert r.returncode == 0, r.stderr
     text = open(sh_path).read()
-    for mode in ("pilot-smoke)", "pilot-train)", "pilot-eval|eval-pilot)"):
+    for mode in ("pilot-smoke)", "pilot-train)", "pilot-mid-eval)", "pilot-eval|eval-pilot)"):
         assert mode in text
+    for gpu in ("H100", "A100", "G4", "L4", "T4"):
+        assert gpu in text
+
+    usage_sh = os.path.join(ROOT, "colab", "bin", "colab_usage.sh")
+    r2 = subprocess.run(["bash", "-n", usage_sh], capture_output=True, text=True)
+    assert r2.returncode == 0, r2.stderr
+
+
+def test_deterministic_order_pure_function_of_seed_and_resume_offset(tmp_path):
+    # Write the same synthetic records in two different input file orders;
+    # load_mix must produce the exact same order for the same seed.
+    d1 = tmp_path / "order_a"
+    d2 = tmp_path / "order_b"
+    d1.mkdir()
+    d2.mkdir()
+    rows = [
+        {"id": f"mw_{i:02d}", "source": "mathwriting", "image": f"img/{i}.png", "latex": f"x_{i}", "latex_norm": f"x_{i}"}
+        for i in range(12)
+    ]
+    with open(d1 / "mathwriting_train.jsonl", "w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+    with open(d2 / "mathwriting_train.jsonl", "w") as f:
+        for r in reversed(rows):
+            f.write(json.dumps(r) + "\n")
+
+    m1 = train_mod.load_mix(str(d1), "train", ["mathwriting=12"], seed=train_mod.PILOT_SEED)
+    m2 = train_mod.load_mix(str(d2), "train", ["mathwriting=12"], seed=train_mod.PILOT_SEED)
+    m_diff = train_mod.load_mix(str(d1), "train", ["mathwriting=12"], seed=train_mod.PILOT_SEED + 1)
+
+    assert [r["id"] for r in m1] == [r["id"] for r in m2]
+    assert [r["id"] for r in m1] != [r["id"] for r in m_diff]
+
+    # Resume at step K=2 with effective_batch=4 starts at offset 8 without repeating 0..7
+    eff_batch = 4
+    full_order = list(train_mod.ResumableSampler(len(m1), start_offset=0, seed=train_mod.PILOT_SEED))
+    assert full_order == list(range(12))
+
+    step_k = 2
+    resumed_sampler = train_mod.ResumableSampler(len(m1), start_offset=step_k * eff_batch, seed=train_mod.PILOT_SEED)
+    assert len(resumed_sampler) == 12 - 8
+    resumed_order = list(resumed_sampler)
+    assert resumed_order == [8, 9, 10, 11]
+    assert resumed_order == train_mod.resumable_indices(len(m1), start_step=step_k, effective_batch=eff_batch, seed=train_mod.PILOT_SEED)
+    assert set(full_order[: step_k * eff_batch]).isdisjoint(resumed_order)
+
+    # Second epoch on resumed sampler is deterministic and covers all examples
+    next_epoch = list(resumed_sampler)
+    assert sorted(next_epoch) == list(range(12))
+
+
+def test_hardware_aware_pilot_preset_and_cross_gpu_resume_portability(tmp_path):
+    # Ampere+ (L4 cc 8.9 / A100 cc 8.0 / H100 cc 9.0) gets bf16 and larger batch/max_pixels
+    argv = ["--data", "/tmp/d", "--out", "/tmp/o", "--preset", "pilot-4b"]
+    a_l4 = train_mod.parse_args(argv)
+    prof_l4 = train_mod.apply_pilot_hardware_profile(a_l4, argv=argv, cuda=True, capability=(8, 9), device_name="NVIDIA L4")
+    assert prof_l4["tier"] == "ampere_plus"
+    assert prof_l4["bf16"] is True
+    assert a_l4.batch_size == 4 and a_l4.grad_accum == 4
+    assert a_l4.batch_size * a_l4.grad_accum == 16
+    assert a_l4.max_pixels == 512 * 512
+
+    # T4 (cc 7.5) stays fp16, 2x8, 448x448
+    a_t4 = train_mod.parse_args(argv)
+    prof_t4 = train_mod.apply_pilot_hardware_profile(a_t4, argv=argv, cuda=True, capability=(7, 5), device_name="Tesla T4")
+    assert prof_t4["tier"] == "t4_fp16"
+    assert prof_t4["bf16"] is False
+    assert a_t4.batch_size == 2 and a_t4.grad_accum == 8
+    assert a_t4.batch_size * a_t4.grad_accum == 16
+    assert a_t4.max_pixels == 448 * 448
+
+    # Explicit CLI overrides win over hardware profile
+    argv_override = argv + ["--batch-size", "1", "--grad-accum", "16", "--max-pixels", "147456"]
+    a_ov = train_mod.parse_args(argv_override)
+    train_mod.apply_pilot_hardware_profile(a_ov, argv=argv_override, cuda=True, capability=(8, 9), device_name="NVIDIA L4")
+    assert a_ov.batch_size == 1 and a_ov.grad_accum == 16 and a_ov.max_pixels == 147456
+
+    # Checkpoint pack payload does not encode source GPU or fixed precision
+    sys.path.insert(0, os.path.join(ROOT, "colab"))
+    import ckpt_pack  # noqa: E402
+
+    ckpt_root = tmp_path / "ckpt-pilot"
+    ck = ckpt_root / "checkpoint-122"
+    ck.mkdir(parents=True)
+    (ck / "trainer_state.json").write_text(json.dumps({"global_step": 122}))
+    (ck / "adapter_config.json").write_text(json.dumps({"r": 32}))
+    pack_out = tmp_path / "pack"
+    meta = ckpt_pack.pack(str(ckpt_root), str(pack_out))
+    meta_str = json.dumps(meta).lower()
+    for forbidden in ("t4", "l4", "a100", "h100", "fp16", "bf16"):
+        assert forbidden not in meta_str
+    assert meta["name"] == "checkpoint-122"
+    assert train_mod.checkpoint_step(str(ck)) == 122
+
+    # Auto precision on resume is purely a function of the *current* device
+    assert train_mod.use_bf16("auto", cuda=True, capability=(7, 5)) is False
+    assert train_mod.use_bf16("auto", cuda=True, capability=(8, 9)) is True
+
+
+def test_mid_pilot_n100_mathwriting_only(tmp_path, monkeypatch):
+    # Write 130 MathWriting rows only (no crohme2019/crohme2023/im2latex files)
+    pred_dir = tmp_path / "mid_pred"
+    pred_dir.mkdir()
+    rows = []
+    for i in range(130):
+        ref = r"\frac{1}{2}"
+        # First 100 rows: 48 exact matches (48% >= 47% -> CONTINUE); rows 100..129 all wrong
+        hyp = ref if i < 48 else r"\frac{1}{3}"
+        rows.append({"id": str(i), "source": "mathwriting", "ref": ref, "hyp": hyp})
+    with open(pred_dir / "mathwriting.jsonl", "w") as f:
+        for r in rows:
+            f.write(json.dumps(r) + "\n")
+
+    # Works without pdflatex (compile rate optional for mid-pilot)
+    monkeypatch.setattr(shutil, "which", lambda _bin: None)
+    rep = pilot_gate.evaluate_mid_pilot(str(pred_dir))
+    assert rep["n_scored"] == 100
+    assert rep["source"] == "mathwriting"
+    assert rep["mathwriting_exact_match"] == pytest.approx(0.48)
+    assert rep["decision"] == "CONTINUE"
+    assert rep["raw_compile_rate"] is None
+    assert (pred_dir / "mid_pilot_gate.json").is_file()
+
+    # Also computes compile rate when pdflatex is present, and flags STOP_EARLY below 45%
+    monkeypatch.setattr(shutil, "which", lambda _bin: "/usr/bin/pdflatex")
+    pred_low = tmp_path / "mid_low"
+    pred_low.mkdir()
+    with open(pred_low / "mathwriting.jsonl", "w") as f:
+        for i in range(100):
+            ref = r"\frac{1}{2}"
+            hyp = ref if i < 42 else r"\frac{1}{3}"
+            f.write(json.dumps({"id": str(i), "source": "mathwriting", "ref": ref, "hyp": hyp}) + "\n")
+    rep_low = pilot_gate.evaluate_mid_pilot(str(pred_low), compile_fn=lambda hyps: 1.0)
+    assert rep_low["n_scored"] == 100
+    assert rep_low["decision"] == "STOP_EARLY"
+    assert rep_low["raw_compile_rate"] == pytest.approx(1.0)
+
+    # build_predict_cmd with mid_pilot=True targets mathwriting only and limit=100
+    cmd = pilot_gate.build_predict_cmd(data="/content/data", out="/content/pred-mid", mid_pilot=True)
+    assert "--limit" in cmd and "100" in cmd
+    src_idx = cmd.index("--sources")
+    assert cmd[src_idx + 1] == "mathwriting"
+    assert "im2latex" not in cmd
+
+
+def test_colab_usage_helper_stubbed_and_redacts_secrets(tmp_path):
+    usage_sh = os.path.join(ROOT, "colab", "bin", "colab_usage.sh")
+
+    # Fails clearly when `colab` is not on PATH
+    empty_bin = tmp_path / "empty_bin"
+    empty_bin.mkdir()
+    env_missing = {"PATH": f"{empty_bin}:/usr/bin:/bin"}
+    r_miss = subprocess.run(["bash", usage_sh], env=env_missing, capture_output=True, text=True)
+    assert r_miss.returncode != 0
+    assert "colab" in r_miss.stderr.lower()
+
+    # Stubbed `colab` on PATH: keeps balance/rate, strips token/email/config/account_id
+    stub_bin = tmp_path / "stub_bin"
+    stub_bin.mkdir()
+    stub = stub_bin / "colab"
+    stub.write_text(
+        "#!/bin/sh\n"
+        "cat <<'EOF'\n"
+        "Email: secret.user@example.com\n"
+        "Config: /home/box/.config/colab/credentials.json\n"
+        "OAuth Token: ya29.SUPER_SECRET_TOKEN\n"
+        "Account ID: 999888777\n"
+        "Compute Units balance: 42.50 CU\n"
+        "Current burn rate: 1.50 CU/h\n"
+        "EOF\n"
+    )
+    os.chmod(stub, 0o755)
+    env_stub = {"PATH": f"{stub_bin}:/usr/bin:/bin"}
+    r_ok = subprocess.run(["bash", usage_sh], env=env_stub, capture_output=True, text=True)
+    assert r_ok.returncode == 0, r_ok.stderr
+    assert "42.50" in r_ok.stdout
+    assert "1.50" in r_ok.stdout
+    for secret in ("secret.user@example.com", "credentials.json", "ya29.SUPER_SECRET_TOKEN", "999888777"):
+        assert secret not in r_ok.stdout
+        assert secret not in r_ok.stderr
