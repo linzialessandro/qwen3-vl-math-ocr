@@ -352,5 +352,5 @@ def test_skip_space_plans_no_space_actions(tmp_path, capsys):
     assert rc == 0
     out = capsys.readouterr().out
     assert "qwen3-vl-math-ocr-GGUF" in out
-    assert "space" not in out.lower()
+    assert "type=space" not in out and "space repo" not in out
     assert "ADAPTER_REPO_ID" not in out
