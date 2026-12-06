@@ -59,47 +59,47 @@
       "non_compiling": 12,
       "normalization_only": 30,
       "truncation_or_runaway": 1,
-      "case_or_script": 21,
-      "symbol_confusion": 164,
-      "structure": 131,
-      "other_unlabelled": 18
+      "case_or_script": 23,
+      "symbol_confusion": 179,
+      "structure": 132,
+      "other_unlabelled": 0
     },
     "by_source": {
       "crohme2019": {
         "non_compiling": 1,
         "normalization_only": 10,
         "truncation_or_runaway": 0,
-        "case_or_script": 4,
-        "symbol_confusion": 45,
+        "case_or_script": 5,
+        "symbol_confusion": 46,
         "structure": 26,
-        "other_unlabelled": 2
+        "other_unlabelled": 0
       },
       "crohme2023": {
         "non_compiling": 0,
         "normalization_only": 9,
         "truncation_or_runaway": 1,
         "case_or_script": 5,
-        "symbol_confusion": 52,
-        "structure": 20,
-        "other_unlabelled": 8
+        "symbol_confusion": 59,
+        "structure": 21,
+        "other_unlabelled": 0
       },
       "im2latex": {
         "non_compiling": 4,
         "normalization_only": 10,
         "truncation_or_runaway": 0,
         "case_or_script": 1,
-        "symbol_confusion": 12,
+        "symbol_confusion": 15,
         "structure": 25,
-        "other_unlabelled": 3
+        "other_unlabelled": 0
       },
       "mathwriting": {
         "non_compiling": 7,
         "normalization_only": 1,
         "truncation_or_runaway": 0,
-        "case_or_script": 11,
-        "symbol_confusion": 55,
+        "case_or_script": 12,
+        "symbol_confusion": 59,
         "structure": 60,
-        "other_unlabelled": 5
+        "other_unlabelled": 0
       }
     }
   },
@@ -109,6 +109,7 @@
     "normalization_only": 30,
     "case_or_script": 21,
     "multi_error": 18,
+    "gemini_labelled": 18,
     "structure_scope": 14,
     "non_compiling": 12,
     "repair_fixes_compile": 9,
@@ -303,19 +304,20 @@
         ]
       },
       {
+        "id": "crohme2019-test-ISICal19_1204_em_809",
+        "source": "crohme2019",
+        "ref": "$V_2(x) = \\frac{1}{\\sin^2 (x)}$",
+        "hyp": "v _ { 2 } ( x ) = \\frac { 1 } { s i n ^ { 2 } ( x ) }",
+        "secondary_tags": [
+          "multi_error",
+          "gemini_labelled"
+        ]
+      },
+      {
         "id": "crohme2019-test-UN19_1004_em_50",
         "source": "crohme2019",
         "ref": "$z = \\frac{-b}{a}$",
         "hyp": "Z = \\frac { - b } { a }",
-        "secondary_tags": [
-          "case_or_script"
-        ]
-      },
-      {
-        "id": "crohme2019-test-UN19_1006_em_83",
-        "source": "crohme2019",
-        "ref": "$\\lim_{L\\rightarrow \\infty }a_{\\pi}L^2$",
-        "hyp": "\\lim _ { l \\rightarrow \\infty } a _ { \\pi } l ^ { 2 }",
         "secondary_tags": [
           "case_or_script"
         ]
@@ -380,49 +382,21 @@
         ]
       }
     ],
-    "other_unlabelled": [
-      {
-        "id": "crohme2019-test-ISICal19_1204_em_809",
-        "source": "crohme2019",
-        "ref": "$V_2(x) = \\frac{1}{\\sin^2 (x)}$",
-        "hyp": "v _ { 2 } ( x ) = \\frac { 1 } { s i n ^ { 2 } ( x ) }",
-        "secondary_tags": [
-          "multi_error"
-        ]
-      },
-      {
-        "id": "crohme2019-test-ISICal19_1205_em_817",
-        "source": "crohme2019",
-        "ref": "$C=\\frac{1}{32}+\\frac{\\log{2}}{96}$",
-        "hyp": "c = \\frac { 1 } { 3 2 } + \\frac { l o g 2 } { 9 6 }",
-        "secondary_tags": [
-          "multi_error"
-        ]
-      },
-      {
-        "id": "crohme2023-test-form_066_E525",
-        "source": "crohme2023",
-        "ref": "\\theta=2\\alpha_1 + 4 \\alpha_2 + 6\\alpha_3 + 5\\alpha 4 + 4_\\alpha 6 + 2_\\alpha 7 + 3\\alpha_5",
-        "hyp": "\\theta = 7 \\alpha _ { 1 } + 4 \\alpha _ { 2 } + 6 \\alpha _ { 3 } + 5 \\alpha _ { 4 } + 4 \\alpha _ { 6 } + 2 \\alpha _ { 7 } + 8",
-        "secondary_tags": [
-          "multi_error"
-        ]
-      }
-    ]
+    "other_unlabelled": []
   },
   "gemini_usage": {
     "model": "gemini-4-hydrogen",
     "max_usd": 1.0,
-    "input_tokens": 0,
-    "output_tokens": 0,
-    "thinking_tokens": 0,
-    "billed_output_tokens": 0,
-    "usd": 0.0,
+    "input_tokens": 3276,
+    "output_tokens": 695,
+    "thinking_tokens": 4892,
+    "billed_output_tokens": 5587,
+    "usd": 0.046817,
     "items_total_residual": 18,
-    "items_labelled": 0,
+    "items_labelled": 18,
     "dry_run": false,
     "budget_stopped": false,
-    "skipped_reason": "GEMINI_API_KEY not set",
+    "skipped_reason": null,
     "estimate": {
       "model": "gemini-4-hydrogen",
       "item_count": 18,
@@ -734,9 +708,10 @@
       "hyp": "v _ { 2 } ( x ) = \\frac { 1 } { s i n ^ { 2 } ( x ) }",
       "seconds": 0.27,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "case_or_script",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 4,
       "ref_len": 23,
@@ -744,8 +719,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "case_or_script",
+      "gemini_reason": "Uppercase 'V' is predicted as lowercase 'v' (along with '\\sin' tokenized as 's i n')."
     },
     {
       "id": "crohme2019-test-ISICal19_1205_em_811",
@@ -814,9 +789,10 @@
       "hyp": "c = \\frac { 1 } { 3 2 } + \\frac { l o g 2 } { 9 6 }",
       "seconds": 0.4,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "symbol_confusion",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 4,
       "ref_len": 20,
@@ -824,8 +800,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "symbol_confusion",
+      "gemini_reason": "The \\log operator was misrecognized as plain letters 'l o g' (and uppercase 'C' became lowercase 'c')."
     },
     {
       "id": "crohme2019-test-ISICal19_1205_em_818",
@@ -2817,9 +2793,10 @@
       "hyp": "\\theta = 7 \\alpha _ { 1 } + 4 \\alpha _ { 2 } + 6 \\alpha _ { 3 } + 5 \\alpha _ { 4 } + 4 \\alpha _ { 6 } + 2 \\alpha _ { 7 } + 8",
       "seconds": 0.29,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "symbol_confusion",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 14,
       "ref_len": 47,
@@ -2827,8 +2804,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "symbol_confusion",
+      "gemini_reason": "Digits are misrecognized (2 as 7, 3 as 8) and the final term is missing its alpha subscript."
     },
     {
       "id": "crohme2023-test-form_066_E527",
@@ -2907,9 +2884,10 @@
       "hyp": "d + \\frac { 1 } { 3 } l o g ( K ) + c k ^ { e } + d k ^ { 2 e }",
       "seconds": 0.19,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "symbol_confusion",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 5,
       "ref_len": 28,
@@ -2917,8 +2895,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "symbol_confusion",
+      "gemini_reason": "The variable 'a' is misrecognized as 'd', and '\\log' is rendered as 'l o g' with 'k' as 'K'."
     },
     {
       "id": "crohme2023-test-form_084_E666",
@@ -2981,9 +2959,10 @@
       "hyp": "\\Phi ( x ) = \\frac { 1 } { c } \\int _ { - \\infty } ^ { + \\infty } h _ { H S } ( x , y ) d y",
       "seconds": 0.21,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "symbol_confusion",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 4,
       "ref_len": 36,
@@ -2991,8 +2970,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "symbol_confusion",
+      "gemini_reason": "The subscript '44' in h_{44} was misrecognized as 'H S', alongside case differences in \\phi/\\Phi and C/c."
     },
     {
       "id": "crohme2023-test-form_201_E1602",
@@ -3116,9 +3095,10 @@
       "hyp": "z = t a n \\psi",
       "seconds": 0.16,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "symbol_confusion",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 4,
       "ref_len": 4,
@@ -3126,8 +3106,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "symbol_confusion",
+      "gemini_reason": "The Greek letter \\mu is misrecognized as \\psi (and \\tan is written as t a n)."
     },
     {
       "id": "crohme2023-test-form_203_E1620",
@@ -3952,9 +3932,10 @@
       "hyp": "2 \\pi \\sqrt { - l n }",
       "seconds": 0.28,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "structure",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 3,
       "ref_len": 8,
@@ -3962,8 +3943,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "structure",
+      "gemini_reason": "The variable n is incorrectly placed inside the square root instead of outside, altering the expression's grouping, alongside 1 being misread as l."
     },
     {
       "id": "crohme2023-test-form_237_E1891",
@@ -4263,9 +4244,10 @@
       "hyp": "1 9 7 \\times ( 1 9 8 \\div 1 3 7 ) \\geq 3 7 3",
       "seconds": 0.15,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "symbol_confusion",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 5,
       "ref_len": 12,
@@ -4273,8 +4255,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "symbol_confusion",
+      "gemini_reason": "The hypothesis misreads the citation string by inserting/confusing mathematical operators (\\times, \\div, \\geq) and digits."
     },
     {
       "id": "crohme2023-test-form_271_E2168",
@@ -4332,9 +4314,10 @@
       "hyp": "c = - m c o s \\alpha",
       "seconds": 0.21,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "symbol_confusion",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 5,
       "ref_len": 6,
@@ -4342,8 +4325,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "symbol_confusion",
+      "gemini_reason": "The model confused 'a' with '\\alpha', '\\cos' with 'c o s', and 'C' with 'c'."
     },
     {
       "id": "crohme2023-test-form_273_E2179",
@@ -4402,9 +4385,10 @@
       "hyp": "\\partial C = C",
       "seconds": 0.21,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "symbol_confusion",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 3,
       "ref_len": 3,
@@ -4412,8 +4396,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "symbol_confusion",
+      "gemini_reason": "The variable x is misrecognized as \\partial C, and c is capitalized to C."
     },
     {
       "id": "crohme2023-test-form_273_E2182",
@@ -5025,9 +5009,10 @@
       "hyp": "C = \\mu _ { \\Pi } ( \\eta _ { 2 } ) \\frac { | \\eta _ { 2 } | } { l _ { 0 } } = \\frac { 2 \\pi } { n } \\frac { \\mu _ { \\Pi } ( \\eta _ { 2 } ) } { l _ { 0 } } .",
       "seconds": 0.26,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "symbol_confusion",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 4,
       "ref_len": 65,
@@ -5035,8 +5020,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "symbol_confusion",
+      "gemini_reason": "The Roman numeral subscript '\\mathrm { I I }' is misrecognized as '\\Pi'."
     },
     {
       "id": "im2latex-test-3e85b7a109",
@@ -5151,9 +5136,10 @@
       "hyp": "( 2 \\mathcal { T } _ { 4 } ^ { \\prime } ) _ { i j } = c _ { i } e _ { j } + c _ { j } e _ { i } - \\frac { 4 } { 5 } d _ { i j k } Y c _ { k } ,",
       "seconds": 0.32,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "symbol_confusion",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 4,
       "ref_len": 64,
@@ -5161,8 +5147,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "symbol_confusion",
+      "gemini_reason": "The bolded '27' in the reference was misrecognized as '2\\mathcal{T}' in the hypothesis."
     },
     {
       "id": "im2latex-test-7e5337591d",
@@ -5786,9 +5772,10 @@
       "hyp": "\\square \\phi + \\frac { \\partial } { \\partial \\phi } V = 0 , \\square \\chi + \\frac { \\partial } { \\partial \\chi } V = 0 .",
       "seconds": 0.33,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "symbol_confusion",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 4,
       "ref_len": 32,
@@ -5796,8 +5783,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "symbol_confusion",
+      "gemini_reason": "Hypothesis uses \\square instead of the reference's manual box construction { \\sqcup \\! \\! \\! \\! \\sqcap } (and omits \\qquad)."
     },
     {
       "id": "im2latex-test-7d408ee916",
@@ -7103,9 +7090,10 @@
       "hyp": "X _ { k } + T \\Delta l o g T ( X _ { k } )",
       "seconds": 0.18,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "symbol_confusion",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 3,
       "ref_len": 19,
@@ -7113,8 +7101,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "symbol_confusion",
+      "gemini_reason": "Multiple symbols misrecognized: \\tau as T, \\nabla as \\Delta, and \\pi as T."
     },
     {
       "id": "mathwriting-test-b3b233cfab80b14e",
@@ -7333,9 +7321,10 @@
       "hyp": "5 0 \\approx \\sqrt { 3 0 \\times 7 7 5 2 }",
       "seconds": 0.14,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "symbol_confusion",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 3,
       "ref_len": 12,
@@ -7343,8 +7332,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "symbol_confusion",
+      "gemini_reason": "Missing \\Omega at the end and extra digits '5 2' predicted inside the square root."
     },
     {
       "id": "mathwriting-test-4841b61cf9f94004",
@@ -7863,9 +7852,10 @@
       "hyp": "\\gamma ^ { 2 } = - 1",
       "seconds": 0.31,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "symbol_confusion",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 3,
       "ref_len": 10,
@@ -7873,8 +7863,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "symbol_confusion",
+      "gemini_reason": "The base '1' is misrecognized as '\\gamma' and the exponent '1/2' is misrecognized as '2'."
     },
     {
       "id": "mathwriting-test-dafcf51353d3385c",
@@ -7903,9 +7893,10 @@
       "hyp": "r = - \\sqrt { \\partial T _ { 2 } }",
       "seconds": 0.31,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "symbol_confusion",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 3,
       "ref_len": 11,
@@ -7913,8 +7904,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "symbol_confusion",
+      "gemini_reason": "Misrecognized '2J' as '\\partial T' and inserted an extraneous minus sign before the square root."
     },
     {
       "id": "mathwriting-test-230fc7a4823ccb96",
@@ -8691,9 +8682,10 @@
       "hyp": "S \\in R ^ { I _ { 1 } \\times I _ { 2 } \\times \\cdot \\cdot \\cdot \\times I _ { n } }",
       "seconds": 0.25,
       "deterministic_cluster": "other_unlabelled",
-      "cluster": "other_unlabelled",
+      "cluster": "case_or_script",
       "secondary_tags": [
-        "multi_error"
+        "multi_error",
+        "gemini_labelled"
       ],
       "token_edit_distance": 4,
       "ref_len": 25,
@@ -8701,8 +8693,8 @@
       "hyp_compiles": true,
       "repaired_compiles": true,
       "confusion_pairs": [],
-      "gemini_label": null,
-      "gemini_reason": null
+      "gemini_label": "case_or_script",
+      "gemini_reason": "Uppercase N in I_{N} was predicted as lowercase n in I_{n}."
     },
     {
       "id": "mathwriting-test-1ad2e47b9ca56bc5",

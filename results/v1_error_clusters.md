@@ -3,7 +3,7 @@
 - **Total evaluated samples**: 1000
 - **Total failures** (`normalize(ref) != normalize(hyp)`): 377
 - **Compile check method**: `pdflatex`
-- **Step 2 Gemini labelling**: model=`gemini-4-hydrogen`, residual=18, labelled=0, actual spend=`$0.000000` (cap `$1.00`) — skipped (GEMINI_API_KEY not set)
+- **Step 2 Gemini labelling**: model=`gemini-4-hydrogen`, residual=18, labelled=18, actual spend=`$0.046817` (cap `$1.00`)
 
 ## Ordered Deterministic Rule Precedence
 
@@ -24,10 +24,10 @@ Each failure is assigned **one primary cluster** by the first matching rule belo
 | `non_compiling` | 1 (1.1%) | 0 (0.0%) | 4 (7.3%) | 7 (5.0%) | **12** | 3.2% |
 | `normalization_only` | 10 (11.4%) | 9 (9.5%) | 10 (18.2%) | 1 (0.7%) | **30** | 8.0% |
 | `truncation_or_runaway` | 0 (0.0%) | 1 (1.1%) | 0 (0.0%) | 0 (0.0%) | **1** | 0.3% |
-| `case_or_script` | 4 (4.5%) | 5 (5.3%) | 1 (1.8%) | 11 (7.9%) | **21** | 5.6% |
-| `symbol_confusion` | 45 (51.1%) | 52 (54.7%) | 12 (21.8%) | 55 (39.6%) | **164** | 43.5% |
-| `structure` | 26 (29.5%) | 20 (21.1%) | 25 (45.5%) | 60 (43.2%) | **131** | 34.7% |
-| `other_unlabelled` | 2 (2.3%) | 8 (8.4%) | 3 (5.5%) | 5 (3.6%) | **18** | 4.8% |
+| `case_or_script` | 5 (5.7%) | 5 (5.3%) | 1 (1.8%) | 12 (8.6%) | **23** | 6.1% |
+| `symbol_confusion` | 46 (52.3%) | 59 (62.1%) | 15 (27.3%) | 59 (42.4%) | **179** | 47.5% |
+| `structure` | 26 (29.5%) | 21 (22.1%) | 25 (45.5%) | 60 (43.2%) | **132** | 35.0% |
+| `other_unlabelled` | 0 (0.0%) | 0 (0.0%) | 0 (0.0%) | 0 (0.0%) | **0** | 0.0% |
 | **Total** | 88 | 95 | 55 | 139 | **377** | 100.0% |
 
 ## Top Symbol & Case Confusion Pairs
@@ -79,18 +79,18 @@ Each failure is assigned **one primary cluster** by the first matching rule belo
   - ref: `\frac{1}{x^{2}}`
   - hyp: `.`
 
-### `case_or_script` (21)
+### `case_or_script` (23)
 - **`crohme2019-test-ISICal19_1202_em_771`** (crohme2019)
   - ref: `$C \leq 7 \times 10^{-7}$`
   - hyp: `c \leq 7 \times 1 0 ^ { - 7 }`
+- **`crohme2019-test-ISICal19_1204_em_809`** (crohme2019)
+  - ref: `$V_2(x) = \frac{1}{\sin^2 (x)}$`
+  - hyp: `v _ { 2 } ( x ) = \frac { 1 } { s i n ^ { 2 } ( x ) }`
 - **`crohme2019-test-UN19_1004_em_50`** (crohme2019)
   - ref: `$z = \frac{-b}{a}$`
   - hyp: `Z = \frac { - b } { a }`
-- **`crohme2019-test-UN19_1006_em_83`** (crohme2019)
-  - ref: `$\lim_{L\rightarrow \infty }a_{\pi}L^2$`
-  - hyp: `\lim _ { l \rightarrow \infty } a _ { \pi } l ^ { 2 }`
 
-### `symbol_confusion` (164)
+### `symbol_confusion` (179)
 - **`crohme2019-test-ISICal19_1203_em_785`** (crohme2019)
   - ref: `$2\pi -\frac{2\pi}{3} =\frac{4\pi}{3}$`
   - hyp: `2 x - \frac { 2 x } { 3 } = \frac { 4 x } { 3 }`
@@ -101,7 +101,7 @@ Each failure is assigned **one primary cluster** by the first matching rule belo
   - ref: `$A_{oo}$`
   - hyp: `A _ { 0 }`
 
-### `structure` (131)
+### `structure` (132)
 - **`crohme2019-test-ISICal19_1201_em_762`** (crohme2019)
   - ref: `$\frac{\sqrt[3]{7}}{4}$`
   - hyp: `\frac { 2 \sqrt { 7 } } { 4 }`
@@ -112,21 +112,13 @@ Each failure is assigned **one primary cluster** by the first matching rule belo
   - ref: `$F_{[p+2]}^2=F_{[p+2]\alpha _{1}\ldots \alpha _{p+2}}F_{[p+2] }^{\alpha _{1}\ldots \alpha _{p+2}}$`
   - hyp: `F _ { [ p + 2 ] } ^ { 2 } = F _ { [ p + 2 ] } \alpha _ { 1 } \ldots \alpha _ { p + 2 } F _ { [ p + 2 ] } ^ { \alpha _ { 1 } \ldots \alpha _ { p + 2 } }`
 
-### `other_unlabelled` (18)
-- **`crohme2019-test-ISICal19_1204_em_809`** (crohme2019)
-  - ref: `$V_2(x) = \frac{1}{\sin^2 (x)}$`
-  - hyp: `v _ { 2 } ( x ) = \frac { 1 } { s i n ^ { 2 } ( x ) }`
-- **`crohme2019-test-ISICal19_1205_em_817`** (crohme2019)
-  - ref: `$C=\frac{1}{32}+\frac{\log{2}}{96}$`
-  - hyp: `c = \frac { 1 } { 3 2 } + \frac { l o g 2 } { 9 6 }`
-- **`crohme2023-test-form_066_E525`** (crohme2023)
-  - ref: `\theta=2\alpha_1 + 4 \alpha_2 + 6\alpha_3 + 5\alpha 4 + 4_\alpha 6 + 2_\alpha 7 + 3\alpha_5`
-  - hyp: `\theta = 7 \alpha _ { 1 } + 4 \alpha _ { 2 } + 6 \alpha _ { 3 } + 5 \alpha _ { 4 } + 4 \alpha _ { 6 } + 2 \alpha _ { 7 } + 8`
+### `other_unlabelled` (0)
+_No examples in this cluster._
 
 ## Implied Data and Training Fixes
 
-- **`symbol_confusion` (164) & `case_or_script` (21)** — Largest error share. Visually similar glyphs (`\vartheta`/`v`, `r`/`n`, `w`/`\omega`, `b`/`6`, `\rho`/`p`, `C`/`c`, `s`/`S`) indicate the frozen vision encoder lacks fine-grained stroke discrimination. **Fix**: unfreeze the vision tower (or top blocks / higher-rank LoRA on vision + projector), render/upscale crops at higher resolution, and oversample training examples containing top confusion pairs.
-- **`structure` (131)** — Subscript/superscript placement, fraction/sqrt scope, and bracket mismatches dominate multi-token errors. **Fix**: add synthetic structural compositions (nested fractions, scripts on sums/integrals, matrices) and keep a balanced mix of MathWriting + CROHME + im2latex with consistent target normalization.
+- **`symbol_confusion` (179) & `case_or_script` (23)** — Largest error share. Visually similar glyphs (`\vartheta`/`v`, `r`/`n`, `w`/`\omega`, `b`/`6`, `\rho`/`p`, `C`/`c`, `s`/`S`) indicate the frozen vision encoder lacks fine-grained stroke discrimination. **Fix**: unfreeze the vision tower (or top blocks / higher-rank LoRA on vision + projector), render/upscale crops at higher resolution, and oversample training examples containing top confusion pairs.
+- **`structure` (132)** — Subscript/superscript placement, fraction/sqrt scope, and bracket mismatches dominate multi-token errors. **Fix**: add synthetic structural compositions (nested fractions, scripts on sums/integrals, matrices) and keep a balanced mix of MathWriting + CROHME + im2latex with consistent target normalization.
 - **`normalization_only` (30)** — Pure convention mismatches (spelled-out operators `s i n`/`c o s`/`l o g` from MathWriting leaking into CROHME, unbraced `\sqrt 3` inside `\frac`, `'` vs `\prime`, `\cdot\cdot\cdot` vs `\ldots`, extra braces after `^{...}`, sub/sup ordering). **Fix**: update `mathocr/normalize.py` and re-normalize training targets so all datasets share one canonical operator/brace/prime representation before v2 fine-tuning.
 - **`non_compiling` (12; 9 fixed by `postprocess.repair`)** — Most compile failures are spaced environment names (`\begin { m a t r i x }`) caused by token-spaced training targets; the rest are double scripts (`^ { 7 } ^ { 5 }`). **Fix**: keep environment names glued in training targets (or always apply `postprocess.repair` at inference) and consider lightweight grammar/brace-constrained decoding to block double scripts.
 - **`truncation_or_runaway` (1)** — Nearly eliminated in v1 finetuned_final (only rare blank/dot collapses). Keep EOS/length monitoring in v2 eval.
