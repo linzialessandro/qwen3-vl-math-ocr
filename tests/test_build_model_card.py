@@ -86,6 +86,8 @@ def test_render_model_card_yaml_and_tables():
     assert "pix2tex (zero-shot)" in rendered
     assert "49.0%" in rendered
     assert "linzialessandro/qwen3-vl-math-ocr-GGUF" in rendered
+    assert "results/finetuned_final/metrics.json" in rendered
+    assert "Unsloth" in rendered
     assert bmc.find_unfilled_placeholders(rendered) == []
 
 
@@ -164,4 +166,6 @@ def test_cli_writes_rendered_readme(tmp_path):
     )
     text = out_path.read_text(encoding="utf-8")
     assert "pipeline_tag: image-text-to-text" in text
+    assert "results/finetuned_final/metrics.json" in text
+    assert "Unsloth" in text
     assert bmc.find_unfilled_placeholders(text) == []
