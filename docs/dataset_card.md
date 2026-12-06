@@ -21,7 +21,7 @@ viewer: false
 Images of mathematical formulas paired with LaTeX, prepared for fine-tuning a
 vision-language model to transcribe handwritten and printed math. It is the
 training and evaluation data of the
-[ml-learning](https://github.com/linzialessandro/ml-learning) project, and
+[qwen3-vl-math-ocr](https://github.com/linzialessandro/qwen3-vl-math-ocr) project, and
 the files are exactly what its `scripts/prepare_data.py` produces.
 
 **Overall license: CC BY-NC-SA 4.0** (non-commercial, attribution,

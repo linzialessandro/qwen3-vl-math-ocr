@@ -24,7 +24,7 @@ import subprocess
 import sys
 
 DEFAULT_BASE_MODEL = "Qwen/Qwen3-VL-2B-Instruct"
-DEFAULT_NAME = "qwen3-vl-2b-math-ocr"
+DEFAULT_NAME = "qwen3-vl-math-ocr"
 DEFAULT_QUANTS = ("Q4_K_M", "Q8_0")
 
 

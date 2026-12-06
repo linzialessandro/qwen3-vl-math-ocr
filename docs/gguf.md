@@ -45,9 +45,9 @@ python scripts/export_gguf.py \
 
 This writes:
 
-- `export/gguf/qwen3-vl-2b-math-ocr-Q4_K_M.gguf`
-- `export/gguf/qwen3-vl-2b-math-ocr-Q8_0.gguf`
-- `export/gguf/qwen3-vl-2b-math-ocr-mmproj-f16.gguf`
+- `export/gguf/qwen3-vl-math-ocr-Q4_K_M.gguf`
+- `export/gguf/qwen3-vl-math-ocr-Q8_0.gguf`
+- `export/gguf/qwen3-vl-math-ocr-mmproj-f16.gguf`
 
 By default the intermediate F16 language GGUF is removed once quantization
 succeeds; pass `--keep-f16` to retain it. If you already merged the adapter
@@ -61,8 +61,8 @@ both the language GGUF and the `mmproj` file:
 
 ```bash
 llama-mtmd-cli \
-  -m qwen3-vl-2b-math-ocr-Q4_K_M.gguf \
-  --mmproj qwen3-vl-2b-math-ocr-mmproj-f16.gguf \
+  -m qwen3-vl-math-ocr-Q4_K_M.gguf \
+  --mmproj qwen3-vl-math-ocr-mmproj-f16.gguf \
   --image formula.png \
   --temp 0 \
   -p "Transcribe the mathematical formula in this image into LaTeX. Output only the LaTeX code, without \$ signs or any explanation."
@@ -77,8 +77,8 @@ local server, swap `llama-mtmd-cli` for `llama-server` with the same `-m` and
 
 1. Update LM Studio to a recent release whose bundled `llama.cpp` runtime
    supports Qwen3-VL vision projectors.
-2. Place the language GGUF (`qwen3-vl-2b-math-ocr-Q4_K_M.gguf` or `Q8_0`) and
-   the `qwen3-vl-2b-math-ocr-mmproj-f16.gguf` file in the same folder under your
+2. Place the language GGUF (`qwen3-vl-math-ocr-Q4_K_M.gguf` or `Q8_0`) and
+   the `qwen3-vl-math-ocr-mmproj-f16.gguf` file in the same folder under your
    LM Studio models directory (or import the folder as a local model).
 3. Load the model in LM Studio and confirm the vision / image-input badge is
    active (this indicates the `mmproj` file was picked up).

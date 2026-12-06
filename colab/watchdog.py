@@ -5,7 +5,7 @@ so a lost MCP login cannot leave a GPU running. Training stops earlier on
 --deadline-ts and pushes its checkpoint; this is the backstop.
 
     CAP_SECONDS = 55 * 60
-    exec(open("/content/ml-learning/colab/watchdog.py").read())
+    exec(open("/content/qwen3-vl-math-ocr/colab/watchdog.py").read())
 """
 import threading
 import time

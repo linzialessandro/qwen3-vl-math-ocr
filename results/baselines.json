@@ -1,0 +1,110 @@
+{
+ "zero_shot_qwen3vl2b_cpu": {
+  "crohme2019": {
+   "n": 100,
+   "exact_match": 0.53,
+   "within_1_token": 0.69,
+   "within_2_tokens": 0.86,
+   "cer": 0.16389953171562366,
+   "token_edit_rate": 0.10990269032627362,
+   "bleu4": 84.24038743709554,
+   "render_match": 0.55,
+   "compile_rate": 0.99,
+   "ref_compile_rate": 1.0,
+   "seconds_per_image": 1.7863999999999998
+  },
+  "crohme2023": {
+   "n": 100,
+   "exact_match": 0.55,
+   "within_1_token": 0.68,
+   "within_2_tokens": 0.76,
+   "cer": 0.1527651858567543,
+   "token_edit_rate": 0.12733856366928184,
+   "bleu4": 83.88599341485796,
+   "render_match": 0.55,
+   "compile_rate": 0.99,
+   "ref_compile_rate": 1.0,
+   "seconds_per_image": 1.2344
+  },
+  "im2latex": {
+   "n": 100,
+   "exact_match": 0.52,
+   "within_1_token": 0.57,
+   "within_2_tokens": 0.64,
+   "cer": 0.08093994778067885,
+   "token_edit_rate": 0.061828598710909524,
+   "bleu4": 89.88333592967929,
+   "render_match": 0.54,
+   "compile_rate": 1.0,
+   "ref_compile_rate": 1.0,
+   "seconds_per_image": 1.5959999999999999
+  },
+  "mathwriting": {
+   "n": 100,
+   "exact_match": 0.32,
+   "within_1_token": 0.45,
+   "within_2_tokens": 0.53,
+   "cer": 0.39217391304347826,
+   "token_edit_rate": 0.3453192808431494,
+   "bleu4": 63.12637950890775,
+   "render_match": 0.32,
+   "compile_rate": 0.99,
+   "ref_compile_rate": 1.0,
+   "seconds_per_image": 1.0168000000000001
+  }
+ },
+ "zero_shot_pix2tex_cpu": {
+  "crohme2019": {
+   "n": 100,
+   "exact_match": 0.0,
+   "within_1_token": 0.0,
+   "within_2_tokens": 0.0,
+   "cer": 6.863346104725415,
+   "token_edit_rate": 3.877504293073841,
+   "bleu4": 2.4285453260023417,
+   "render_match": 0.0,
+   "compile_rate": 0.34,
+   "ref_compile_rate": 1.0,
+   "seconds_per_image": 3.3981
+  },
+  "crohme2023": {
+   "n": 100,
+   "exact_match": 0.0,
+   "within_1_token": 0.01,
+   "within_2_tokens": 0.05,
+   "cer": 3.0797824116047146,
+   "token_edit_rate": 1.687990343995172,
+   "bleu4": 8.95566244215706,
+   "render_match": 0.0,
+   "compile_rate": 0.75,
+   "ref_compile_rate": 1.0,
+   "seconds_per_image": 0.6546
+  },
+  "im2latex": {
+   "n": 100,
+   "exact_match": 0.49,
+   "within_1_token": 0.56,
+   "within_2_tokens": 0.64,
+   "cer": 0.10937046707281695,
+   "token_edit_rate": 0.06755788971114825,
+   "bleu4": 90.4599807120648,
+   "render_match": 0.51,
+   "compile_rate": 0.99,
+   "ref_compile_rate": 1.0,
+   "seconds_per_image": 0.4868
+  },
+  "mathwriting": {
+   "n": 100,
+   "exact_match": 0.0,
+   "within_1_token": 0.0,
+   "within_2_tokens": 0.0,
+   "cer": 7.001304347826087,
+   "token_edit_rate": 4.81401115933044,
+   "bleu4": 1.056223716980532,
+   "render_match": 0.0,
+   "compile_rate": 0.31,
+   "ref_compile_rate": 1.0,
+   "seconds_per_image": 2.3948
+  }
+ }
+}
