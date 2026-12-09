@@ -10,3 +10,14 @@ __pycache__/
 *.gguf
 *.safetensors
 !results/**/table.md
+
+# --- secrets / credentials / large artifacts (security hardening) ---
+.env*
+!.env.example
+*.env
+colab_conn*
+*conn.env
+*.bin
+*.pkl
+wandb/
+adapter-final/
