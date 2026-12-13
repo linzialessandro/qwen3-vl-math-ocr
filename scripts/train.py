@@ -542,6 +542,27 @@ def parse_args(argv=None):
     return ap.parse_args(argv)
 
 
+class SkipScalerWithoutGradScaler:
+    """Resume that tolerates scaler.pt when this run has no GradScaler.
+
+    An fp16 (T4) checkpoint carries scaler.pt. A bf16 run (L4, A100, G4) has
+    no GradScaler (accelerator.scaler is None), so Trainer._load_scaler fails
+    with "'NoneType' object has no attribute 'load_state_dict'". bf16 needs no
+    loss scaling, so the scaler state is skipped. With a GradScaler (fp16) the
+    state is loaded as usual. Optimizer, scheduler and RNG state are loaded by
+    the unchanged Trainer methods.
+    """
+
+    def _load_scaler(self, checkpoint):
+        try:
+            scaler = self.accelerator.scaler
+        except AttributeError:
+            scaler = None
+        if scaler is None:
+            return
+        super()._load_scaler(checkpoint)
+
+
 def set_image_processor_max_pixels(ip, max_pixels):
     try:
         ip.max_pixels = max_pixels
@@ -633,7 +654,7 @@ def main(argv=None):
                 control.should_training_stop = True
             return control
 
-    class ResumableTrainer(Trainer):
+    class ResumableTrainer(SkipScalerWithoutGradScaler, Trainer):
         def __init__(self, *t_args, start_offset=0, sampler_seed=0, **t_kwargs):
             super().__init__(*t_args, **t_kwargs)
             self._start_offset = int(start_offset)

@@ -17,6 +17,8 @@ import sys
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), ".."))
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from train import set_image_processor_max_pixels  # noqa: E402
 from mathocr.prompt import clean_output, messages, prepare_image  # noqa: E402
 
 
@@ -92,7 +94,7 @@ def main():
     if a.max_pixels is not None and hasattr(proc, "image_processor"):
         ip = proc.image_processor
         if hasattr(ip, "max_pixels"):
-            ip.max_pixels = a.max_pixels
+            set_image_processor_max_pixels(ip, a.max_pixels)
     os.makedirs(a.out, exist_ok=True)
     json.dump(vars(a) | {"device": device, "dtype": dtype, "torch": torch.__version__},
               open(os.path.join(a.out, "run_config.json"), "w"), indent=1)
