@@ -488,3 +488,117 @@ def test_set_image_processor_max_pixels():
     ro_other = ReadOnlyOtherSize()
     train_mod.set_image_processor_max_pixels(ro_other, 448 * 448)
     assert ro_other.size == {"shortest_edge": 3136}
+
+
+def _limit_of(cmd):
+    return cmd[cmd.index("--limit") + 1]
+
+
+def test_mid_pilot_predict_explicit_limit_wins(monkeypatch):
+    calls = []
+    monkeypatch.setattr(pilot_gate.subprocess, "run", lambda cmd, check: calls.append(cmd))
+    base = ["predict", "--data", "/d", "--out", "/o"]
+
+    pilot_gate.main(base + ["--mid-pilot"])
+    assert _limit_of(calls[-1]) == "100"
+
+    pilot_gate.main(base + ["--mid-pilot", "--limit", "250"])
+    assert _limit_of(calls[-1]) == "250"
+
+    pilot_gate.main(base + ["--mid-pilot", "--limit", "40"])
+    assert _limit_of(calls[-1]) == "40"
+
+    cmd = pilot_gate.build_predict_cmd(data="/d", out="/o", mid_pilot=True, limit=250)
+    assert _limit_of(cmd) == "250"
+    cmd = pilot_gate.build_predict_cmd(data="/d", out="/o", mid_pilot=True)
+    assert _limit_of(cmd) == "100"
+
+
+def _sources_of(cmd):
+    i = cmd.index("--sources") + 1
+    out = []
+    while i < len(cmd) and not cmd[i].startswith("--"):
+        out.append(cmd[i])
+        i += 1
+    return out
+
+
+def test_pilot_predict_runs_one_source_per_call_mathwriting_first(monkeypatch):
+    calls = []
+    monkeypatch.setattr(pilot_gate.subprocess, "run", lambda cmd, check: calls.append(cmd))
+    base = ["predict", "--data", "/d", "--out", "/o"]
+
+    pilot_gate.main(base)
+    assert [_sources_of(c) for c in calls] == [["mathwriting"], ["crohme2019"], ["crohme2023"], ["im2latex"]]
+    assert all(_limit_of(c) == "250" for c in calls)
+
+    calls.clear()
+    pilot_gate.main(base + ["--sources", "im2latex", "mathwriting"])
+    assert [_sources_of(c) for c in calls] == [["im2latex"], ["mathwriting"]]
+
+    calls.clear()
+    pilot_gate.main(base + ["--mid-pilot", "--limit", "250"])
+    assert [_sources_of(c) for c in calls] == [["mathwriting"]]
+
+
+def _fake_runtime(tmp_path):
+    """Copy session.sh with /content redirected to tmp_path and stub the data pull and predict."""
+    root = tmp_path / "content"
+    repo = root / "qwen3-vl-math-ocr"
+    (repo / "scripts").mkdir(parents=True)
+    (root / ".installed").touch()
+    log = tmp_path / "calls.log"
+    for name in ("hub_data.py", "pilot_gate.py"):
+        (repo / "scripts" / name).write_text(
+            "import sys\n"
+            f"open({str(log)!r}, 'a').write({name!r} + ' ' + ' '.join(sys.argv[1:]) + '\\n')\n"
+        )
+    script = tmp_path / "session.sh"
+    script.write_text(open(os.path.join(ROOT, "colab", "session.sh")).read().replace("/content", str(root)))
+    return script, root, log
+
+
+def _run_session(script, **env):
+    e = dict(os.environ)
+    shim = script.parent / "shim"
+    shim.mkdir(exist_ok=True)
+    link = shim / "python"
+    if not link.exists():
+        link.symlink_to(sys.executable)
+    e["PATH"] = f"{shim}:{e['PATH']}"
+    e.pop("ADAPTER", None)
+    e.pop("SOURCES", None)
+    e.update(env)
+    return subprocess.run(["bash", str(script), "pilot-eval"], env=e, capture_output=True, text=True)
+
+
+def test_session_pilot_eval_defaults_adapter_and_passes_sources(tmp_path):
+    script, root, log = _fake_runtime(tmp_path)
+    adapter = root / "ckpt-pilot" / "adapter"
+    adapter.mkdir(parents=True)
+
+    r = _run_session(script)
+    assert r.returncode == 0, r.stderr
+    assert "PILOT_EVAL_STARTED" in r.stdout
+    subprocess.run(["sleep", "0.5"])
+    calls = log.read_text()
+    assert f"--adapter {adapter}" in calls
+    assert "--sources" not in calls
+
+    log.write_text("")
+    r = _run_session(script, SOURCES="im2latex mathwriting")
+    assert r.returncode == 0, r.stderr
+    subprocess.run(["sleep", "0.5"])
+    assert "--sources im2latex mathwriting" in log.read_text()
+
+
+def test_session_pilot_eval_fails_loudly_without_adapter(tmp_path):
+    script, root, log = _fake_runtime(tmp_path)
+    r = _run_session(script)
+    assert r.returncode != 0
+    assert "adapter not found" in r.stderr
+    assert "PILOT_EVAL_STARTED" not in r.stdout
+
+    r = _run_session(script, ADAPTER=str(tmp_path / "missing"))
+    assert r.returncode != 0
+    assert "adapter not found" in r.stderr
