@@ -190,7 +190,7 @@ def build_predict_cmd(
     out,
     adapter=None,
     model=PILOT_MODEL,
-    limit=PILOT_EVAL_LIMIT,
+    limit=None,
     batch_size=8,
     max_pixels=PILOT_MAX_PIXELS,
     unsloth=True,
@@ -203,8 +203,8 @@ def build_predict_cmd(
     """Build the scripts/predict.py command for the 4B pilot evaluation."""
     if mid_pilot:
         sources = (MID_PILOT_SOURCE,)
-        if limit == PILOT_EVAL_LIMIT:
-            limit = MID_PILOT_EVAL_LIMIT
+    if limit is None:
+        limit = MID_PILOT_EVAL_LIMIT if mid_pilot else PILOT_EVAL_LIMIT
     predict_py = os.path.join(os.path.dirname(os.path.abspath(__file__)), "predict.py")
     cmd = [
         python_exe or sys.executable,
@@ -253,6 +253,9 @@ def main(argv=None):
     sp_pred.add_argument("--max-pixels", type=int, default=PILOT_MAX_PIXELS)
     sp_pred.add_argument("--mid-pilot", action="store_true",
                          help="Mid-pilot quick eval: MathWriting only, n=100")
+    sp_pred.add_argument("--sources", nargs="+", default=None, choices=list(REQUIRED_SOURCES),
+                         help="Test sources to predict, run one at a time in the given order "
+                              "(default: all four, MathWriting first)")
     sp_pred.add_argument("--oom-fallback", action="store_true",
                          help="Use 384x384 max_pixels and batch-size 4")
     sp_pred.add_argument("--no-unsloth", action="store_true")
@@ -283,20 +286,24 @@ def main(argv=None):
     max_pixels = PILOT_OOM_MAX_PIXELS if a.oom_fallback else a.max_pixels
     batch_size = min(a.batch_size, 4) if a.oom_fallback else a.batch_size
     limit = a.limit if a.limit is not None else (MID_PILOT_EVAL_LIMIT if a.mid_pilot else PILOT_EVAL_LIMIT)
-    cmd = build_predict_cmd(
-        data=a.data,
-        out=a.out,
-        adapter=a.adapter,
-        model=a.model,
-        limit=limit,
-        batch_size=batch_size,
-        max_pixels=max_pixels,
-        unsloth=not a.no_unsloth,
-        load_in_4bit=not a.no_4bit,
-        dtype=a.dtype,
-        mid_pilot=a.mid_pilot,
-    )
-    subprocess.run(cmd, check=True)
+    # One predict.py call per source: predict.py walks sources in sorted order,
+    # so separate calls are what make the requested order (MathWriting first) hold.
+    sources = (MID_PILOT_SOURCE,) if a.mid_pilot else tuple(a.sources or REQUIRED_SOURCES)
+    for src in sources:
+        cmd = build_predict_cmd(
+            data=a.data,
+            out=a.out,
+            adapter=a.adapter,
+            model=a.model,
+            limit=limit,
+            batch_size=batch_size,
+            max_pixels=max_pixels,
+            unsloth=not a.no_unsloth,
+            load_in_4bit=not a.no_4bit,
+            dtype=a.dtype,
+            sources=(src,),
+        )
+        subprocess.run(cmd, check=True)
     return 0
 
 

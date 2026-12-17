@@ -124,12 +124,19 @@ case "$MODE" in
       > /content/pilot_mid_eval.log 2>&1
     python scripts/pilot_gate.py score --mid-pilot "$MID_OUT" ;;
   pilot-eval|eval-pilot)
+    # SOURCES="mathwriting im2latex" runs only those sources, one at a time, in the given order.
+    # Default order starts with MathWriting (the gate set) so a deadline cannot cut it off.
+    ADAPTER=${ADAPTER:-${PILOT_OUT:-/content/ckpt-pilot}/adapter}
+    if [ ! -d "$ADAPTER" ]; then
+      echo "ERROR: adapter not found at '$ADAPTER'; set ADAPTER=/path/to/adapter" >&2
+      exit 1
+    fi
     python scripts/hub_data.py pull --dir /content/data --repo "$DATA_REPO" --only $TEST_TARS
-    ADAPTER=${ADAPTER:-}
     nohup python scripts/pilot_gate.py predict --data /content/data \
       --out "${PRED_OUT:-/content/pred-pilot}" \
       --limit "${EVAL_LIMIT:-250}" --batch-size "${EVAL_BATCH:-8}" \
-      ${ADAPTER:+--adapter "$ADAPTER"} \
+      --adapter "$ADAPTER" \
+      ${SOURCES:+--sources $SOURCES} \
       ${PILOT_MODEL:+--model "$PILOT_MODEL"} \
       ${OOM_FALLBACK:+--oom-fallback} \
       > /content/pilot_eval.log 2>&1 &
