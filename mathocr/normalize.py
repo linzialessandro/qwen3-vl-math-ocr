@@ -126,12 +126,49 @@ def _wrap_arg(tokens):
     return ["{"] + tokens + ["}"]
 
 
+def _matching_open(toks, close_idx):
+    """Index of the ``{`` matching toks[close_idx] == ``}``, or None."""
+    depth = 0
+    for j in range(close_idx, -1, -1):
+        if toks[j] == "}":
+            depth += 1
+        elif toks[j] == "{":
+            depth -= 1
+            if depth == 0:
+                return j
+    return None
+
+
+def _font_switch_group(toks, i, k):
+    """True if toks[i:k+1] is ``{ SWITCH ... }`` (unwrap switches may lead)."""
+    j = i + 1
+    while j < k and toks[j] in UNWRAP_SWITCHES:
+        j += 1
+    return j < k and toks[j] in SWITCHES
+
+
+def _keep_font_group_braces(toks, i):
+    """Keep ``{ \\cal X }`` braces only when ``{`` is a real command argument.
+
+    A preceding ``}`` is an argument boundary only when it closed the first
+    ``{...}`` of a 2-arg command (``\\frac { a } { \\cal H }``). After a
+    script or a completed ``\\frac { a } { b }``, the braces are grouping only.
+    """
+    if i == 0 or toks[i - 1] != "}":
+        return True
+    open_idx = _matching_open(toks, i - 1)
+    if open_idx is None or open_idx == 0:
+        return False
+    return toks[open_idx - 1] in TWO_ARG_COMMANDS
+
+
 def _switches(toks):
     """Rewrite old-style font switches without stealing outer argument braces.
 
     ``{ \\cal H }`` -> ``{ \\mathcal { H } }`` (bare braces are dropped later).
     ``\\hat { \\cal H }`` -> ``\\hat { \\mathcal { H } }``.
     ``^ { \\cal F }`` -> ``^ { \\mathcal { F } }``.
+    ``\\frac { a } { b } { \\cal H }`` -> ``\\frac { a } { b } \\mathcal { H }``.
     ``\\cal H`` -> ``\\mathcal { H }``.
     """
     out = []
@@ -139,6 +176,15 @@ def _switches(toks):
     while i < n:
         t = toks[i]
         if t == "{":
+            k = _matching(toks, i)
+            if (
+                k is not None
+                and _font_switch_group(toks, i, k)
+                and not _keep_font_group_braces(toks, i)
+            ):
+                out += _switches(toks[i + 1:k])
+                i = k + 1
+                continue
             depth += 1
             out.append(t)
             i += 1
@@ -223,6 +269,11 @@ ARG_COMMANDS = {
     "\\breve": 1, "\\acute": 1, "\\grave": 1, "\\overline": 1, "\\underline": 1,
     "\\widehat": 1, "\\widetilde": 1, "\\overrightarrow": 1, "\\overleftarrow": 1,
     "\\underbrace": 1, "\\overbrace": 1, "\\pmod": 1, "\\begin": 1, "\\end": 1,
+}
+# 2-arg commands, including frac synonyms still present when _switches runs
+TWO_ARG_COMMANDS = {
+    "\\frac", "\\dfrac", "\\tfrac", "\\cfrac", "\\binom",
+    "\\overset", "\\underset", "\\stackrel",
 }
 
 
