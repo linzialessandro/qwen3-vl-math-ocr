@@ -107,7 +107,20 @@ def test_render_model_card_yaml_and_tables():
 def test_raw_template_fails_placeholder_check():
     raw_template = open(bmc.DEFAULT_TEMPLATE, encoding="utf-8").read()
     findings = bmc.find_unfilled_placeholders(raw_template)
-    assert len(findings) >= 4
+    assert len(findings) >= 3
+    assert "base_model: Qwen/Qwen3-VL-4B-Instruct" in raw_template
+    assert "license: cc-by-nc-sa-4.0" in raw_template
+    assert "Qwen3-VL-4B-Instruct" in raw_template
+    assert "Apache-2.0" in raw_template
+    assert "CC BY-NC-SA 4.0" in raw_template
+    assert "CC BY-NC-SA 3.0" in raw_template
+    assert "IM2LATEX-100K" in raw_template
+    assert "63.46" in raw_template
+    assert "79.98" in raw_template
+    assert "72.17" in raw_template
+    assert "79.65" in raw_template
+    assert "results/v2_step4000_metrics.json" in raw_template
+    assert "Qwen3-VL-2B-Instruct" not in raw_template
 
 
 @pytest.mark.parametrize(
@@ -121,6 +134,13 @@ def test_raw_template_fails_placeholder_check():
 )
 def test_render_fails_loudly_when_placeholder_remains(injected):
     template_text = open(bmc.DEFAULT_TEMPLATE, encoding="utf-8").read()
+    # The renderer consumes the first remaining "*Fill in:*" span, if any.
+    if "*Fill in:" not in template_text:
+        template_text = template_text.replace(
+            "- **Adaptation:**",
+            "- **Adaptation:** *Fill in: unused renderer hook.*",
+            1,
+        )
     bad_template = template_text + f"\n\n## Extra\n\n{injected}\n"
     with pytest.raises(bmc.PlaceholderError, match="unfilled template placeholders"):
         bmc.render_model_card(
@@ -197,3 +217,7 @@ def test_readme_and_template_link_colab_badge_not_space():
     assert COLAB_URL in template
     assert SPACE_URL not in template
     assert "Demo Space" not in template
+    assert "results/v2_step4000_metrics.json" in readme
+    assert "Qwen3-VL-4B-Instruct" in readme
+    assert "98.28%" in readme
+    assert "99.38%" in readme
