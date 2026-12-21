@@ -19,8 +19,11 @@ def test_demo_notebook_is_valid_v4_and_meets_spec():
 
     # Required title, models, licenses, runtime guidance, and interactive pieces
     assert "qwen3-vl-math-ocr" in markdown_text
-    assert "Qwen/Qwen3-VL-2B-Instruct" in full_text
+    assert "Qwen/Qwen3-VL-4B-Instruct" in full_text
+    assert "Qwen/Qwen3-VL-2B-Instruct" not in full_text
     assert "linzialessandro/qwen3-vl-math-ocr" in full_text
+    assert "mathocr.postprocess" in full_text or "from mathocr.postprocess import repair" in full_text
+    assert "repair(" in code_text
     assert "CC BY-NC-SA 4.0" in markdown_text
     assert "Apache-2.0" in markdown_text
     assert "T4" in markdown_text

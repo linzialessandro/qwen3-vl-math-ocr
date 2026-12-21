@@ -1,0 +1,106 @@
+{
+  "release": "v2.0",
+  "base_model": "Qwen/Qwen3-VL-4B-Instruct",
+  "method": "Unsloth QLoRA",
+  "lora_r": 32,
+  "step": 4000,
+  "dataset": "linzialessandro/math-ocr-data",
+  "splits": "full test",
+  "n_total": 17930,
+  "eval_commit": "607f371",
+  "eval_script": "scripts/pilot_gate.py",
+  "postprocess": "mathocr.postprocess.repair()",
+  "mathwriting": {
+    "n": 7644,
+    "norm_em_pct": 63.46,
+    "norm_em_correct": 4851,
+    "within_1_tok_pct": 78.19,
+    "within_2_tok_pct": 85.75,
+    "cer": 0.0789,
+    "token_er_pct": 5.84,
+    "bleu4": 90.94,
+    "compile_raw_pct": 99.83,
+    "compile_raw_ok": 7631,
+    "compile_repaired_pct": 99.83,
+    "compile_repaired_ok": 7631
+  },
+  "crohme2019": {
+    "n": 1199,
+    "norm_em_pct": 79.98,
+    "norm_em_correct": 959,
+    "within_1_tok_pct": 88.16,
+    "within_2_tok_pct": 92.74,
+    "cer": 0.0351,
+    "token_er_pct": 3.39,
+    "bleu4": 94.71,
+    "compile_raw_pct": 99.83,
+    "compile_raw_ok": 1197,
+    "compile_repaired_pct": 99.83,
+    "compile_repaired_ok": 1197
+  },
+  "crohme2023": {
+    "n": 2300,
+    "norm_em_pct": 72.17,
+    "norm_em_correct": 1660,
+    "within_1_tok_pct": 83.09,
+    "within_2_tok_pct": 89.00,
+    "cer": 0.0528,
+    "token_er_pct": 5.60,
+    "bleu4": 92.50,
+    "compile_raw_pct": 99.91,
+    "compile_raw_ok": 2298,
+    "compile_repaired_pct": 99.91,
+    "compile_repaired_ok": 2298
+  },
+  "im2latex": {
+    "n": 6787,
+    "norm_em_repaired_pct": 79.65,
+    "norm_em_repaired_correct": 5406,
+    "norm_em_raw_prefix_pct": 79.28,
+    "norm_em_raw_prefix_correct": 5381,
+    "norm_em_raw_prefix_note": "pre-PR#21 normalizer",
+    "norm_em_raw_postfix_pct": 79.00,
+    "norm_em_raw_postfix_correct": 5362,
+    "norm_em_raw_postfix_note": "607f371 normalizer",
+    "within_1_tok_pct": 83.39,
+    "within_2_tok_pct": 89.41,
+    "cer": 0.0286,
+    "token_er_pct": 2.31,
+    "bleu4": 97.13,
+    "compile_raw_pct": 98.28,
+    "compile_raw_ok": 6670,
+    "compile_repaired_pct": 99.38,
+    "compile_repaired_ok": 6745,
+    "compile_repaired_fixed": 75,
+    "compile_repaired_regressions": 0
+  },
+  "artifacts": {
+    "adapter": {
+      "repo": "https://huggingface.co/linzialessandro/qwen3-vl-math-ocr",
+      "commit": "2b0cfd1007467990031f1cbdefb90cdd57dcec76",
+      "files": {
+        "adapter_model.safetensors": {
+          "sha256": "27517840b7814cc74c34821cb7fa857754fb0c2620ed02037bde84a6a1f98486"
+        }
+      }
+    },
+    "gguf": {
+      "repo": "https://huggingface.co/linzialessandro/qwen3-vl-math-ocr-GGUF",
+      "commit": "94f3dab68203e8381c290ea54466d9cefd97ed1b",
+      "files": {
+        "qwen3-vl-math-ocr-Q4_K_M.gguf": {
+          "size": "2.4G",
+          "sha256": "da4fc94d09c66dac9a0a04e758a6d659212126f2ad81f1127eef977c5e2a3699"
+        },
+        "qwen3-vl-math-ocr-Q8_0.gguf": {
+          "size": "4.0G",
+          "sha256": "d6139a76ed07da5e920320f1760210860507b401df6a9cfe7148f971f1cb851e"
+        },
+        "qwen3-vl-math-ocr-mmproj-f16.gguf": {
+          "size": "798M",
+          "sha256": "983947aabe5b6afe76b60b2ab95a5f605f5a61263b1f294ccce1b5ffddb2d29c"
+        }
+      }
+    }
+  }
+}
